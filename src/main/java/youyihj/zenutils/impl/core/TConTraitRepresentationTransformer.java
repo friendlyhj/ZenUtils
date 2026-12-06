@@ -70,6 +70,7 @@ public class TConTraitRepresentationTransformer implements IClassTransformer, Op
                 mv.visitVarInsn(ALOAD, 1);
                 mv.visitFieldInsn(PUTFIELD, "com/teamacronymcoders/contenttweaker/modules/tinkers/traits/CoTTrait", name, typeDesc);
                 mv.visitInsn(RETURN);
+                mv.visitMaxs(0, 0);
                 mv.visitEnd();
             }
 
@@ -121,6 +122,7 @@ public class TConTraitRepresentationTransformer implements IClassTransformer, Op
                 mv.visitVarInsn(ALOAD, 1);
                 mv.visitFieldInsn(PUTFIELD, "c4/conarm/integrations/contenttweaker/traits/CoTArmorTrait", name, typeDesc);
                 mv.visitInsn(RETURN);
+                mv.visitMaxs(0, 0);
                 mv.visitEnd();
             }
 
