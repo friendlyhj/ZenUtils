@@ -6,6 +6,7 @@ import crafttweaker.CraftTweakerAPI;
 import crafttweaker.runtime.ScriptFile;
 import crafttweaker.runtime.ScriptLoader;
 import youyihj.zenutils.ZenUtils;
+import youyihj.zenutils.api.preprocessor.NotReloadablePreprocessor;
 import youyihj.zenutils.api.preprocessor.ReloadablePreprocessor;
 import youyihj.zenutils.impl.runtime.ZenUtilsLogger;
 
@@ -36,7 +37,8 @@ public class ScriptReloader {
     }
 
     public static boolean isReloadableScript(ScriptFile scriptFile) {
-        return Arrays.stream(scriptFile.getLoaderNames()).anyMatch(reloadableLoaders::contains);
+        return Arrays.stream(scriptFile.getLoaderNames()).anyMatch(reloadableLoaders::contains) &&
+                scriptFile.getAffectingPreprocessors().stream().noneMatch(NotReloadablePreprocessor.class::isInstance);
     }
 
     // go to ReloadCommand#reloadScripts
