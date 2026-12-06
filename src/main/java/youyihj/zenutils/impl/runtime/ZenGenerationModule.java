@@ -35,11 +35,13 @@ import static stanhebben.zenscript.util.ZenTypeUtil.internal;
  * @author youyihj
  */
 public class ZenGenerationModule {
+    private final ClassLoader parentClassLoader;
     private final Context permanentCtx;
     private Context generationCtx;
     private Context syntaxCtx;
 
     public ZenGenerationModule(ClassLoader parentClassLoader, ZenUtilsGlobalEnvironment rootEnv) {
+        this.parentClassLoader = parentClassLoader;
         this.permanentCtx = new Context(new MyClassLoader(parentClassLoader), rootEnv);
         nextGeneration();
     }
@@ -56,7 +58,7 @@ public class ZenGenerationModule {
 
     public void nextSyntax(String loaderName) {
         if (syntaxCtx == null) {
-            syntaxCtx = new Context(new MyClassLoader(permanentCtx.getClassLoader()), new ZenUtilsGlobalEnvironment(null, loaderName));
+            syntaxCtx = new Context(new MyClassLoader(parentClassLoader), new ZenUtilsGlobalEnvironment(null, loaderName));
         } else {
             ZenUtilsGlobalEnvironment previous = syntaxCtx.getEnvironment();
             syntaxCtx.setEnvironment(new ZenUtilsGlobalEnvironment(previous, loaderName, previous.getScriptReference()));
