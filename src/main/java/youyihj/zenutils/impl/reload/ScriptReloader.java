@@ -55,7 +55,7 @@ public class ScriptReloader {
 //        }
         loader.setLoaderStage(ScriptLoader.LoaderStage.NOT_LOADED);
 //        logger.clear();
-        ZenUtils.tweaker.nextReloadGeneration();
+        ZenUtils.tweaker.getZenModule().nextGeneration();
         ZenUtils.tweaker.loadScript(false, loader);
         return loader.getLoaderStage() != ScriptLoader.LoaderStage.ERROR;
     }

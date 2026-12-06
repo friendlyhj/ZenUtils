@@ -43,6 +43,10 @@ public class ZenGenerationModule {
         generationClassLoader = new MyClassLoader(permanentClassLoader);
     }
 
+    public Map<String, byte[]> getPermanentClasses() {
+        return permanentClassLoader.classBytes;
+    }
+
     // modified from zs ZenModule
     public Runnable compileScript(String mainFileName, ZenParsedFile script, ZenUtilsGlobalEnvironment environmentGlobal, boolean debug, boolean isPermanent, boolean isSyntax) {
 

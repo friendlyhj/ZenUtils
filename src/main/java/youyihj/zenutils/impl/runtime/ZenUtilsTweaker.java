@@ -373,8 +373,8 @@ public class ZenUtilsTweaker implements ITweaker {
         this.freeze = true;
     }
 
-    public void nextReloadGeneration() {
-        zenModule.nextGeneration();
+    public ZenGenerationModule getZenModule() {
+        return zenModule;
     }
 
     public ITweaker getITweaker() {

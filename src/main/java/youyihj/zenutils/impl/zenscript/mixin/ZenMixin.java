@@ -8,13 +8,11 @@ import com.llamalad7.mixinextras.utils.MixinInternals;
 import crafttweaker.CraftTweakerAPI;
 import crafttweaker.api.network.NetworkSide;
 import crafttweaker.preprocessor.PreprocessorManager;
-import crafttweaker.runtime.ITweaker;
 import net.minecraft.launchwrapper.Launch;
 import net.minecraft.launchwrapper.LaunchClassLoader;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.spongepowered.asm.mixin.Mixins;
-import stanhebben.zenscript.ZenModule;
 import youyihj.zenutils.Reference;
 import youyihj.zenutils.api.zenscript.IMultilinePreprocessorFactory;
 import youyihj.zenutils.impl.core.LaunchClassLoaderResourceCache;
@@ -41,8 +39,8 @@ public class ZenMixin {
     private static final Set<String> nonMixinClassesInjected = new HashSet<>();
 
     public static void load() throws Exception {
-        ITweaker tweaker = CraftTweakerAPI.tweaker;
-        Preconditions.checkState(tweaker instanceof ZenUtilsTweaker, "CraftTweaker ITweaker is not redirected. A mixin config is failed. please report to the mod author!");
+        Preconditions.checkState(CraftTweakerAPI.tweaker instanceof ZenUtilsTweaker, "CraftTweaker ITweaker is not redirected. A mixin config is failed. please report to the mod author!");
+        ZenUtilsTweaker tweaker = (ZenUtilsTweaker) CraftTweakerAPI.tweaker;
 
         PreprocessorManager preprocessorManager = tweaker.getPreprocessorManager();
         preprocessorManager.registerPreprocessorAction(MixinPreprocessor.NAME, (IMultilinePreprocessorFactory<MixinPreprocessor>) MixinPreprocessor::new);
@@ -55,7 +53,7 @@ public class ZenMixin {
         tweaker.loadScript(false, MixinPreprocessor.NAME);
         ImmutableMap.Builder<String, byte[]> injectedClassesBuilder = ImmutableMap.builder();
 
-        ZenModule.classes.forEach((name, bytecode) -> {
+        tweaker.getZenModule().getPermanentClasses().forEach((name, bytecode) -> {
             if (name.startsWith("youyihj/zenutils/impl/mixin/custom/")) {
                 injectedClassesBuilder.put(name.replace('/', '.'), bytecode);
                 String classSimpleName = name.substring("youyihj/zenutils/impl/mixin/custom/".length());
