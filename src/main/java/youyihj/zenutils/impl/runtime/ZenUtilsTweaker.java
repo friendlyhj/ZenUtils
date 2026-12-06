@@ -39,7 +39,7 @@ import static stanhebben.zenscript.ZenModule.extractClassName;
 
 public class ZenUtilsTweaker implements ITweaker {
     private final ITweaker tweaker;
-    private final ZenGenerationModule zenModule = new ZenGenerationModule(CraftTweakerAPI.class.getClassLoader());
+    private ZenGenerationModule zenModule = null;
     private IScriptProvider scriptProvider;
     private boolean freeze = false;
     private final Queue<ActionReloadCallback<?>> reloadableActions = new ArrayDeque<>();
@@ -48,9 +48,6 @@ public class ZenUtilsTweaker implements ITweaker {
 
     private boolean scriptDispatched = false;
     private final Multimap<String, ScriptFile> loaderTasks = ArrayListMultimap.create();
-
-    private ZenUtilsGlobalEnvironment lastEnvironment = null;
-    private ZenUtilsGlobalEnvironment lastSyntaxEnvironment = null;
 
     public ZenUtilsTweaker(ITweaker tweaker) {
         this.tweaker = tweaker;
@@ -181,12 +178,14 @@ public class ZenUtilsTweaker implements ITweaker {
         boolean loadSuccessful = true;
         ((CrtStoringErrorLogger) GlobalRegistry.getErrors()).clear();
 
-        ZenUtilsGlobalEnvironment environment = new ZenUtilsGlobalEnvironment(isSyntaxCommand ? lastSyntaxEnvironment : lastEnvironment, loader.getMainName());
-        if (InternalUtils.getScriptStatus() == ScriptStatus.INIT) {
-            lastEnvironment = environment;
-        }
-        if (isSyntaxCommand) {
-            lastSyntaxEnvironment = environment;
+        if (zenModule == null) {
+            zenModule = new ZenGenerationModule(CraftTweakerAPI.class.getClassLoader(), new ZenUtilsGlobalEnvironment(null, loader.getMainName()));
+        } else if (InternalUtils.getScriptStatus() == ScriptStatus.INIT) {
+            zenModule.nextPermanent(loader.getMainName());
+        } else if (InternalUtils.getScriptStatus() == ScriptStatus.RELOAD) {
+            zenModule.nextGeneration();
+        } else if (InternalUtils.getScriptStatus() == ScriptStatus.SYNTAX) {
+            zenModule.nextSyntax(loader.getMainName());
         }
 
         long startTime = System.currentTimeMillis();
@@ -199,8 +198,10 @@ public class ZenUtilsTweaker implements ITweaker {
         final String loaderName = loader.getMainName();
 
         for (ScriptFile scriptFile : scriptFiles) {
+            boolean isPermanent = !ScriptReloader.isReloadableScript(scriptFile);
+
             // update class name generator
-            environment.getClassNameGenerator().setPrefix(scriptFile.loaderNamesConcatCapitalized());
+            zenModule.setClassNamePrefix(scriptFile.loaderNamesConcatCapitalized(), isPermanent, isSyntaxCommand);
 
             // check for network side
             if (!scriptFile.shouldBeLoadedOn(getNetworkSide())) {
@@ -224,8 +225,8 @@ public class ZenUtilsTweaker implements ITweaker {
                     continue;
                 }
 
-                parser = new ZenTokener(reader, environment.getEnvironment(), filename, scriptFile.areBracketErrorsIgnored());
-                zenParsedFile = new ZenParsedFile(filename, className, parser, environment);
+                parser = new ZenTokener(reader, zenModule.getContext(isPermanent, isSyntaxCommand).getEnvironment().getEnvironment(), filename, scriptFile.areBracketErrorsIgnored());
+                zenParsedFile = new ZenParsedFile(filename, className, parser, zenModule.getContext(isPermanent, isSyntaxCommand).getEnvironment());
 
             } catch (IOException ex) {
                 CraftTweakerAPI.logError(getTweakerDescriptor(loaderName) + ": Could not load script " + scriptFile + ": " + ex.getMessage());
@@ -244,7 +245,7 @@ public class ZenUtilsTweaker implements ITweaker {
                     continue;
                 }
 
-                Runnable zenMain = zenModule.compileScript(className, zenParsedFile, environment, scriptFile.isDebugEnabled(), !ScriptReloader.isReloadableScript(scriptFile), isSyntaxCommand);
+                Runnable zenMain = zenModule.compileScript(className, zenParsedFile, scriptFile.isDebugEnabled(), isPermanent, isSyntaxCommand);
 
                 // stops if the execution is disabled
                 if (scriptFile.isExecutionBlocked() || isSyntaxCommand) {
@@ -407,10 +408,6 @@ public class ZenUtilsTweaker implements ITweaker {
 
     public String getCurrentLoader() {
         return currentLoader;
-    }
-
-    public void finishSyntaxCommand() {
-        lastSyntaxEnvironment = null;
     }
 
     private boolean validateAction(IAction action) {

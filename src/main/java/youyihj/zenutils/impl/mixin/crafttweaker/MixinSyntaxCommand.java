@@ -15,6 +15,6 @@ import youyihj.zenutils.ZenUtils;
 public abstract class MixinSyntaxCommand {
     @Inject(method = "executeCommand", at = @At("TAIL"))
     private void onExecuteCommand(MinecraftServer server, ICommandSender sender, String[] args, CallbackInfo ci) {
-        ZenUtils.tweaker.finishSyntaxCommand();
+        ZenUtils.tweaker.getZenModule().clearSyntaxContext();
     }
 }

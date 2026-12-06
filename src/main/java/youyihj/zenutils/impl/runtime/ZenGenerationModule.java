@@ -4,7 +4,10 @@ import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 import stanhebben.zenscript.ZenParsedFile;
-import stanhebben.zenscript.compiler.*;
+import stanhebben.zenscript.compiler.EnvironmentClass;
+import stanhebben.zenscript.compiler.EnvironmentMethod;
+import stanhebben.zenscript.compiler.IEnvironmentMethod;
+import stanhebben.zenscript.compiler.ZenClassWriter;
 import stanhebben.zenscript.definitions.ParsedFunction;
 import stanhebben.zenscript.definitions.ParsedFunctionArgument;
 import stanhebben.zenscript.definitions.ParsedGlobalValue;
@@ -15,6 +18,7 @@ import stanhebben.zenscript.statements.StatementReturn;
 import stanhebben.zenscript.symbols.*;
 import stanhebben.zenscript.type.ZenType;
 import stanhebben.zenscript.util.MethodOutput;
+import youyihj.zenutils.api.preprocessor.ReloadablePreprocessor;
 import youyihj.zenutils.impl.zenscript.mixin.ZenMixin;
 
 import java.io.File;
@@ -31,24 +35,54 @@ import static stanhebben.zenscript.util.ZenTypeUtil.internal;
  * @author youyihj
  */
 public class ZenGenerationModule {
-    private final MyClassLoader permanentClassLoader;
-    private MyClassLoader generationClassLoader;
+    private final Context permanentCtx;
+    private Context generationCtx;
+    private Context syntaxCtx;
 
-    public ZenGenerationModule(ClassLoader parentClassLoader) {
-        this.permanentClassLoader = new MyClassLoader(parentClassLoader);
+    public ZenGenerationModule(ClassLoader parentClassLoader, ZenUtilsGlobalEnvironment rootEnv) {
+        this.permanentCtx = new Context(new MyClassLoader(parentClassLoader), rootEnv);
         nextGeneration();
     }
 
+    public void nextPermanent(String loaderName) {
+        permanentCtx.setEnvironment(new ZenUtilsGlobalEnvironment(permanentCtx.getEnvironment(), loaderName));
+    }
+
     public void nextGeneration() {
-        generationClassLoader = new MyClassLoader(permanentClassLoader);
+        generationCtx = new Context(new MyClassLoader(permanentCtx.getClassLoader()), new ZenUtilsGlobalEnvironment(permanentCtx.getEnvironment(), ReloadablePreprocessor.NAME));
+    }
+
+    public void nextSyntax(String loaderName) {
+        ZenUtilsGlobalEnvironment lastSyntaxEnvironment = syntaxCtx == null ? null : syntaxCtx.getEnvironment();
+        syntaxCtx = new Context(new MyClassLoader(permanentCtx.getClassLoader()), new ZenUtilsGlobalEnvironment(lastSyntaxEnvironment, loaderName));
+    }
+
+    public void clearSyntaxContext() {
+        syntaxCtx = null;
     }
 
     public Map<String, byte[]> getPermanentClasses() {
-        return permanentClassLoader.classBytes;
+        return permanentCtx.getClassLoader().classBytes;
+    }
+
+    public void setClassNamePrefix(String prefix, boolean isPermanent, boolean isSyntax) {
+        if (isSyntax) {
+            syntaxCtx.getEnvironment().getClassNameGenerator().setPrefix(prefix);
+        } else {
+            generationCtx.getEnvironment().getClassNameGenerator().setPrefix(prefix);
+            if (isPermanent) {
+                permanentCtx.getEnvironment().getClassNameGenerator().setPrefix(prefix);
+            }
+        }
+    }
+
+    public Context getContext(boolean isPermanent, boolean isSyntax) {
+        return isSyntax ? syntaxCtx : isPermanent ? permanentCtx : generationCtx;
     }
 
     // modified from zs ZenModule
-    public Runnable compileScript(String mainFileName, ZenParsedFile script, ZenUtilsGlobalEnvironment environmentGlobal, boolean debug, boolean isPermanent, boolean isSyntax) {
+    public Runnable compileScript(String mainFileName, ZenParsedFile script, boolean debug, boolean isPermanent, boolean isSyntax) {
+        Context context = getContext(isPermanent, isSyntax);
 
         ClassWriter clsMain = new ZenClassWriter(ClassWriter.COMPUTE_FRAMES);
         clsMain.visitSource(mainFileName, null);
@@ -78,7 +112,7 @@ public class ZenGenerationModule {
             for (Map.Entry<String, ParsedGlobalValue> entry : script.getGlobals().entrySet()) {
                 ParsedGlobalValue value = entry.getValue();
                 if (value.isGlobal())
-                    environmentGlobal.putValue(entry.getKey(), new SymbolGlobalValue(value, clinitEnvironment), value.getPosition());
+                    context.getEnvironment().putValue(entry.getKey(), new SymbolGlobalValue(value, clinitEnvironment), value.getPosition());
                 else
                     environmentScript.putValue(entry.getKey(), new SymbolGlobalValue(value, clinitEnvironment), value.getPosition());
             }
@@ -93,7 +127,7 @@ public class ZenGenerationModule {
                 fileName = fileName.substring(12);
 
             String[] splitName = fileName.replaceAll("\\.zip", "").split(String.format("\\.|\\%s", File.separator));
-            PartialScriptReference reference = SymbolScriptReference.getOrCreateReference(environmentGlobal);
+            PartialScriptReference reference = SymbolScriptReference.getOrCreateReference(context.getEnvironment());
             if (splitName.length != 0)
                 reference.addScriptOrDirectory(environmentScript, Arrays.copyOfRange(splitName, 0, splitName.length - 1));
         }
@@ -153,7 +187,7 @@ public class ZenGenerationModule {
         }
 
         clsScript.visitEnd();
-        environmentGlobal.putClass(script.getClassName(), clsScript.toByteArray());
+        context.getEnvironment().putClass(script.getClassName(), clsScript.toByteArray());
 
         mainRun.ret();
         mainRun.end();
@@ -173,7 +207,7 @@ public class ZenGenerationModule {
                 File outputDir = new File("generated");
                 outputDir.mkdir();
 
-                for (String className : environmentGlobal.getClassNames()) {
+                for (String className : context.getEnvironment().getClassNames()) {
                     File outputFile = new File(outputDir, className.replace('.', '/') + ".class");
 
                     if (!outputFile.getParentFile().exists()) {
@@ -181,7 +215,7 @@ public class ZenGenerationModule {
                     }
 
                     FileOutputStream output = new FileOutputStream(outputFile);
-                    output.write(environmentGlobal.getClass(className));
+                    output.write(context.getEnvironment().getClass(className));
                     output.close();
                 }
             } catch (IOException ex) {
@@ -189,10 +223,8 @@ public class ZenGenerationModule {
             }
         }
 
-        MyClassLoader usedClassLoader = isPermanent ? permanentClassLoader : generationClassLoader;
-        usedClassLoader = isSyntax ? new MyClassLoader(usedClassLoader) : usedClassLoader;
-        usedClassLoader.submit(environmentGlobal.toLoadClasses());
-        MyClassLoader zenMainClassLoader = new MyClassLoader(usedClassLoader);
+        context.getClassLoader().submit(context.getEnvironment().toLoadClasses());
+        MyClassLoader zenMainClassLoader = new MyClassLoader(context.getClassLoader());
         zenMainClassLoader.submit("__ZenMain__", clsMain.toByteArray());
         try {
             return (Runnable) zenMainClassLoader.loadClass("__ZenMain__").newInstance();
@@ -228,6 +260,28 @@ public class ZenGenerationModule {
                 throw new ClassNotFoundException(name);
             }
             return defineClass(name, bytes, 0, bytes.length);
+        }
+    }
+
+    public static class Context {
+        private final MyClassLoader classLoader;
+        private ZenUtilsGlobalEnvironment environment;
+
+        public Context(MyClassLoader classLoader, ZenUtilsGlobalEnvironment environment) {
+            this.classLoader = classLoader;
+            this.environment = environment;
+        }
+
+        public MyClassLoader getClassLoader() {
+            return classLoader;
+        }
+
+        public ZenUtilsGlobalEnvironment getEnvironment() {
+            return environment;
+        }
+
+        public void setEnvironment(ZenUtilsGlobalEnvironment environment) {
+            this.environment = environment;
         }
     }
 }
