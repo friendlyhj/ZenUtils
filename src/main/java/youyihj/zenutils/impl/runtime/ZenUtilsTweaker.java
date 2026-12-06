@@ -244,7 +244,7 @@ public class ZenUtilsTweaker implements ITweaker {
                     continue;
                 }
 
-                Runnable zenMain = zenModule.compileScript(className, zenParsedFile, environment, environment.toLoadClasses(), scriptFile.isDebugEnabled(), !ScriptReloader.isReloadableScript(scriptFile), isSyntaxCommand);
+                Runnable zenMain = zenModule.compileScript(className, zenParsedFile, environment, scriptFile.isDebugEnabled(), !ScriptReloader.isReloadableScript(scriptFile), isSyntaxCommand);
 
                 // stops if the execution is disabled
                 if (scriptFile.isExecutionBlocked() || isSyntaxCommand) {

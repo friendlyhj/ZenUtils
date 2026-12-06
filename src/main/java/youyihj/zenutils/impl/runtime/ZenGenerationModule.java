@@ -44,7 +44,7 @@ public class ZenGenerationModule {
     }
 
     // modified from zs ZenModule
-    public Runnable compileScript(String mainFileName, ZenParsedFile script, IEnvironmentGlobal environmentGlobal, Map<String, byte[]> classes, boolean debug, boolean isPermanent, boolean isSyntax) {
+    public Runnable compileScript(String mainFileName, ZenParsedFile script, ZenUtilsGlobalEnvironment environmentGlobal, boolean debug, boolean isPermanent, boolean isSyntax) {
 
         ClassWriter clsMain = new ZenClassWriter(ClassWriter.COMPUTE_FRAMES);
         clsMain.visitSource(mainFileName, null);
@@ -187,7 +187,7 @@ public class ZenGenerationModule {
 
         MyClassLoader usedClassLoader = isPermanent ? permanentClassLoader : generationClassLoader;
         usedClassLoader = isSyntax ? new MyClassLoader(usedClassLoader) : usedClassLoader;
-        usedClassLoader.submit(classes);
+        usedClassLoader.submit(environmentGlobal.toLoadClasses());
         MyClassLoader zenMainClassLoader = new MyClassLoader(usedClassLoader);
         zenMainClassLoader.submit("__ZenMain__", clsMain.toByteArray());
         try {
