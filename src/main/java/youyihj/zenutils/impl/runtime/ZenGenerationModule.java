@@ -198,57 +198,32 @@ public class ZenGenerationModule {
     }
 
     public static class MyClassLoader extends ClassLoader {
-        private final Map<String, Class<?>> classes = new HashMap<>();
         private final Map<String, byte[]> classBytes = new HashMap<>();
 
         public MyClassLoader(ClassLoader parent) {
             super(parent);
         }
 
-        public void submit(String className, byte[] bytes) {
+        public synchronized void submit(String className, byte[] bytes) {
             classBytes.put(className, bytes);
         }
 
-        public void submit(Map<String, byte[]> bytecodes) {
+        public synchronized void submit(Map<String, byte[]> bytecodes) {
             classBytes.putAll(bytecodes);
         }
 
         @Override
         public Class<?> findClass(String name) throws ClassNotFoundException {
             if (ZenMixin.isNonMixinClassInjected(name)) {
-                return super.findClass(name);
+                // let LCL load them
+                throw new ClassNotFoundException(name);
             }
 
-            if (classes.containsKey(name)) {
-                return classes.get(name);
+            byte[] bytes = classBytes.get(name);
+            if (bytes == null) {
+                throw new ClassNotFoundException(name);
             }
-
-            if (classBytes.containsKey(name)) {
-                byte[] bytes = classBytes.get(name);
-                classes.put(name, defineClass(name, bytes, 0, bytes.length));
-                return classes.get(name);
-            }
-
-            return super.findClass(name);
-        }
-
-        @Override
-        public Class<?> loadClass(String name) throws ClassNotFoundException {
-            if (ZenMixin.isNonMixinClassInjected(name)) {
-                return super.findClass(name);
-            }
-
-            if (classes.containsKey(name)) {
-                return classes.get(name);
-            }
-
-            if (classBytes.containsKey(name)) {
-                byte[] bytes = classBytes.get(name);
-                classes.put(name, defineClass(name, bytes, 0, bytes.length));
-                return classes.get(name);
-            }
-
-            return super.findClass(name);
+            return defineClass(name, bytes, 0, bytes.length);
         }
     }
 }
