@@ -241,39 +241,36 @@ public class ZenGenerationModule {
     }
 
     private void submitCompiledClasses(Context context) {
-
         ZenUtilsGlobalEnvironment environment = context.getEnvironment();
         Map<String, byte[]> pending = environment.pendingClasses();
 
-        // Permanent and Syntax contexts use their own loaders.
-        if (context != generationCtx) {
+        if (context == generationCtx) {
+            Map<String, byte[]> permanentClasses = new HashMap<>();
+            Map<String, byte[]> generationClasses = new HashMap<>();
+
+            // Classify before modifying any environment.
+            pending.forEach((name, bytecode) -> {
+                if (canPromoteInterface(bytecode, pending, new HashSet<>())) {
+                    permanentClasses.put(name, bytecode);
+                } else {
+                    generationClasses.put(name, bytecode);
+                }
+            });
+
+            // Register promoted interfaces in the permanent environment.
+            ZenUtilsGlobalEnvironment permanentEnvironment = permanentCtx.getEnvironment();
+            permanentClasses.forEach((name, bytecode) -> {
+                permanentEnvironment.registerSharedClass(name, bytecode);
+                environment.removeLocalClass(name);
+            });
+
+            // Submit shared interfaces before generation classes.
+            permanentCtx.getClassLoader().submit(permanentClasses);
+            generationCtx.getClassLoader().submit(generationClasses);
+        } else {
             context.getClassLoader().submit(pending);
-            return;
         }
-
-        Map<String, byte[]> permanentClasses = new HashMap<>();
-        Map<String, byte[]> generationClasses = new HashMap<>();
-
-        // Classify before modifying any environment.
-        pending.forEach((name, bytecode) -> {
-            if (canPromoteInterface(bytecode, pending, new HashSet<>())) {
-                permanentClasses.put(name, bytecode);
-            } else {
-                generationClasses.put(name, bytecode);
-            }
-        });
-
-        ZenUtilsGlobalEnvironment permanentEnvironment = permanentCtx.getEnvironment();
-
-        // Register promoted interfaces in the permanent environment.
-        permanentClasses.forEach((name, bytecode) -> {
-            permanentEnvironment.registerSharedClass(name, bytecode);
-            environment.removeLocalClass(name);
-        });
-
-        // Submit shared interfaces before generation classes.
-        permanentCtx.getClassLoader().submit(permanentClasses);
-        generationCtx.getClassLoader().submit(generationClasses);
+        context.getEnvironment().clearPendingClasses();
     }
 
     private static String getGeneratedInterfaceDescriptor(byte[] bytecode) {

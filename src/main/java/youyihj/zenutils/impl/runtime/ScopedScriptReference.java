@@ -53,13 +53,11 @@ public final class ScopedScriptReference extends PartialScriptReference {
         }
 
         ScopedScriptReference inherited = parent.get();
-
         return inherited == null ? null : inherited.resolveScript();
     }
 
     @Override
     public void addScriptOrDirectory(EnvironmentClass environmentScript, String[] names) {
-
         ScopedScriptReference current = this;
         for (String name : names) {
             current = current.localChild(name);
@@ -69,7 +67,6 @@ public final class ScopedScriptReference extends PartialScriptReference {
 
     @Override
     public IPartialExpression getMember(ZenPosition position, IEnvironmentGlobal environment, String name) {
-
         // Directory and script references take precedence.
         if (findChild(name) != null) {
             return localChild(name);
