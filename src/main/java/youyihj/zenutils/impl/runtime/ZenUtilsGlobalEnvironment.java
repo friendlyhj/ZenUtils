@@ -25,7 +25,7 @@ public class ZenUtilsGlobalEnvironment implements IEnvironmentGlobal {
     private final Map<String, IZenSymbol> symbols = new HashMap<>();
     private final ScopedScriptReference scriptReference;
 
-    private Map<String, byte[]> toLoadClasses = new HashMap<>();
+    private Map<String, byte[]> pendingClasses = new HashMap<>();
 
     public ZenUtilsGlobalEnvironment(ZenUtilsGlobalEnvironment parent, String loaderName) {
         this(parent, loaderName, parent == null ? new ScopedScriptReference() : ScopedScriptReference.overlay(parent.getScriptReference()));
@@ -89,7 +89,7 @@ public class ZenUtilsGlobalEnvironment implements IEnvironmentGlobal {
     @Override
     public void putClass(String name, byte[] data) {
         classes.put(name, data);
-        toLoadClasses.put(name, data);
+        pendingClasses.put(name, data);
     }
 
     @Override
@@ -167,9 +167,22 @@ public class ZenUtilsGlobalEnvironment implements IEnvironmentGlobal {
         return scriptReference;
     }
 
-    public Map<String, byte[]> toLoadClasses() {
-        Map<String, byte[]> t = toLoadClasses;
-        toLoadClasses = new HashMap<>();
+    public Map<String, byte[]> pendingClasses() {
+        Map<String, byte[]> t = pendingClasses;
+        pendingClasses = new HashMap<>();
         return t;
+    }
+
+    public byte[] getLocalClass(String name) {
+        return classes.get(name);
+    }
+
+    public void removeLocalClass(String name) {
+        classes.remove(name);
+        pendingClasses.remove(name);
+    }
+
+    public void registerSharedClass(String name, byte[] bytes) {
+        classes.putIfAbsent(name, bytes);
     }
 }

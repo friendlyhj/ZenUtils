@@ -1,8 +1,6 @@
 package youyihj.zenutils.impl.runtime;
 
-import org.objectweb.asm.ClassWriter;
-import org.objectweb.asm.MethodVisitor;
-import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.*;
 import stanhebben.zenscript.ZenParsedFile;
 import stanhebben.zenscript.compiler.EnvironmentClass;
 import stanhebben.zenscript.compiler.EnvironmentMethod;
@@ -15,19 +13,20 @@ import stanhebben.zenscript.definitions.zenclasses.ParsedZenClass;
 import stanhebben.zenscript.expression.partial.PartialScriptReference;
 import stanhebben.zenscript.statements.Statement;
 import stanhebben.zenscript.statements.StatementReturn;
-import stanhebben.zenscript.symbols.*;
+import stanhebben.zenscript.symbols.SymbolArgument;
+import stanhebben.zenscript.symbols.SymbolGlobalValue;
+import stanhebben.zenscript.symbols.SymbolZenClass;
+import stanhebben.zenscript.symbols.SymbolZenStaticMethod;
 import stanhebben.zenscript.type.ZenType;
 import stanhebben.zenscript.util.MethodOutput;
 import youyihj.zenutils.api.preprocessor.ReloadablePreprocessor;
+import youyihj.zenutils.impl.util.InternalUtils;
 import youyihj.zenutils.impl.zenscript.mixin.ZenMixin;
 
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
-import java.util.Arrays;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
+import java.util.*;
 
 import static stanhebben.zenscript.util.ZenTypeUtil.internal;
 
@@ -231,7 +230,7 @@ public class ZenGenerationModule {
             }
         }
 
-        context.getClassLoader().submit(context.getEnvironment().toLoadClasses());
+        submitCompiledClasses(context);
         MyClassLoader zenMainClassLoader = new MyClassLoader(context.getClassLoader());
         zenMainClassLoader.submit("__ZenMain__", clsMain.toByteArray());
         try {
@@ -239,6 +238,134 @@ public class ZenGenerationModule {
         } catch(InstantiationException | IllegalAccessException | ClassNotFoundException e) {
             return null;
         }
+    }
+
+    private void submitCompiledClasses(Context context) {
+
+        ZenUtilsGlobalEnvironment environment = context.getEnvironment();
+        Map<String, byte[]> pending = environment.pendingClasses();
+
+        // Permanent and Syntax contexts use their own loaders.
+        if (context != generationCtx) {
+            context.getClassLoader().submit(pending);
+            return;
+        }
+
+        Map<String, byte[]> permanentClasses = new HashMap<>();
+        Map<String, byte[]> generationClasses = new HashMap<>();
+
+        // Classify before modifying any environment.
+        pending.forEach((name, bytecode) -> {
+            if (canPromoteInterface(bytecode, pending, new HashSet<>())) {
+                permanentClasses.put(name, bytecode);
+            } else {
+                generationClasses.put(name, bytecode);
+            }
+        });
+
+        ZenUtilsGlobalEnvironment permanentEnvironment = permanentCtx.getEnvironment();
+
+        // Register promoted interfaces in the permanent environment.
+        permanentClasses.forEach((name, bytecode) -> {
+            permanentEnvironment.registerSharedClass(name, bytecode);
+            environment.removeLocalClass(name);
+        });
+
+        // Submit shared interfaces before generation classes.
+        permanentCtx.getClassLoader().submit(permanentClasses);
+        generationCtx.getClassLoader().submit(generationClasses);
+    }
+
+    private static String getGeneratedInterfaceDescriptor(byte[] bytecode) {
+        ClassReader reader = new ClassReader(bytecode);
+        if (!reader.getClassName().endsWith("_generated_interface")) {
+            return null;
+        }
+        if ((reader.getAccess() & Opcodes.ACC_INTERFACE) == 0 || (reader.getAccess() & Opcodes.ACC_SYNTHETIC) == 0) {
+            return null;
+        }
+
+        String[] result = new String[1];
+        reader.accept(new ClassVisitor(Opcodes.ASM5) {
+            @Override
+            public MethodVisitor visitMethod(int access, String name, String descriptor, String signature, String[] exceptions) {
+                if ("accept".equals(name)) {
+                    result[0] = descriptor;
+                }
+                return null;
+            }
+        }, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+
+        return result[0];
+    }
+
+    private boolean canPromoteInterface(byte[] bytecode, Map<String, byte[]> pending, Set<String> visiting) {
+        String descriptor = getGeneratedInterfaceDescriptor(bytecode);
+        if (descriptor == null) {
+            return false;
+        }
+        for (Type type : Type.getArgumentTypes(descriptor)) {
+            if (!isPermanentType(type, pending, visiting)) {
+                return false;
+            }
+        }
+        return isPermanentType(Type.getReturnType(descriptor), pending, visiting);
+    }
+
+    private boolean isPermanentType(Type type, Map<String, byte[]> pending, Set<String> visiting) {
+        if (type.getSort() == Type.ARRAY) {
+            return isPermanentType(type.getElementType(), pending, visiting);
+        }
+        if (type.getSort() != Type.OBJECT) {
+            return true;
+        }
+
+        String name = type.getInternalName();
+        String binaryName = name.replace('/', '.');
+
+        ZenUtilsGlobalEnvironment permanentEnv = permanentCtx.getEnvironment();
+        ZenUtilsGlobalEnvironment generationEnv = generationCtx.getEnvironment();
+
+        // Already owned by the permanent context
+        if (permanentEnv.containsClass(name) || permanentEnv.containsClass(binaryName)) {
+            return true;
+        }
+
+        // Generated in the current compilation batch
+        byte[] bytes = lookupClass(pending, name);
+
+        if (bytes != null) {
+            // Prevent recursive dependency cycles
+            if (!visiting.add(name)) {
+                return false;
+            }
+            try {
+                return canPromoteInterface(bytes, pending, visiting);
+            } finally {
+                visiting.remove(name);
+            }
+        }
+
+        // Already owned by the current generation
+        if (generationEnv.getLocalClass(name) != null || generationEnv.getLocalClass(binaryName) != null) {
+            return false;
+        }
+
+        // External Java / mod class
+        try {
+            InternalUtils.getClassDataFetcher().forName(binaryName);
+            return true;
+        } catch (ClassNotFoundException e) {
+            throw new IllegalStateException("Cannot determine class ownership: " + name, e);
+        }
+    }
+
+    private static byte[] lookupClass(Map<String, byte[]> classes, String internalName) {
+        byte[] bytes = classes.get(internalName);
+        if (bytes == null) {
+            bytes = classes.get(internalName.replace('/', '.'));
+        }
+        return bytes;
     }
 
     public static class MyClassLoader extends ClassLoader {
