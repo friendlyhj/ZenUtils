@@ -12,7 +12,6 @@ import org.spongepowered.asm.mixin.Shadow;
 import stanhebben.zenscript.value.IntRange;
 import youyihj.zenutils.api.zenscript.IMultilinePreprocessor;
 import youyihj.zenutils.api.zenscript.IMultilinePreprocessorFactory;
-import youyihj.zenutils.impl.core.Configuration;
 
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -33,7 +32,8 @@ public abstract class MixinPreprocessorManager {
     @Shadow
     protected abstract void addPreprocessorToFileMap(String filename, IPreprocessor preprocessor);
 
-    @Shadow protected abstract void executePostActions(ScriptFile scriptFile);
+    @Shadow
+    protected abstract void executePostActions(ScriptFile scriptFile);
 
     /**
      * @author youyihj
@@ -67,22 +67,18 @@ public abstract class MixinPreprocessorManager {
                 if (content.isEmpty()) {
                     continue;
                 }
-
-                if (Configuration.fastScriptLoading) {
-                    // skip comments
-                    if (content.startsWith("//")) {
-                        continue;
-                    }
-                    if (content.startsWith("/*")) {
-                        while ((line = reader.readLine()) != null) {
-                            lineIndex++;
-                            content = line.trim();
-                            if (content.endsWith("*/")) {
-                                break;
-                            }
+                if (content.startsWith("//")) {
+                    continue;
+                }
+                if (content.startsWith("/*")) {
+                    while ((line = reader.readLine()) != null) {
+                        lineIndex++;
+                        content = line.trim();
+                        if (content.endsWith("*/")) {
+                            break;
                         }
-                        continue;
                     }
+                    continue;
                 }
 
                 if (content.charAt(0) == '#') {
@@ -119,7 +115,7 @@ public abstract class MixinPreprocessorManager {
                         preprocessorList.add(preprocessor);
                         addPreprocessorToFileMap(scriptFile.getEffectiveName(), preprocessor);
                     }
-                } else if (Configuration.fastScriptLoading && !ArrayUtils.contains(scriptFile.getLoaderNames(), "mixin")) {
+                } else if (!ArrayUtils.contains(scriptFile.getLoaderNames(), "mixin")) {
                     // fast script loading: skip preprocessor parsing in script body for non-mixin scripts
                     break;
                 }
@@ -130,9 +126,8 @@ public abstract class MixinPreprocessorManager {
         }
         // according to issue #100, the method may take lots of time, although I don't know why
         // I search on GitHub, only the deprecated zslint preprocessor uses it, so remove it
-        if (!Configuration.fastScriptLoading) {
-            executePostActions(scriptFile);
-        }
+        // executePostActions(scriptFile);
+
         return preprocessorList;
     }
 }

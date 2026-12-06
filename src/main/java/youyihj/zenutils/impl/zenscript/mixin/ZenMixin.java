@@ -17,7 +17,6 @@ import org.spongepowered.asm.mixin.Mixins;
 import stanhebben.zenscript.ZenModule;
 import youyihj.zenutils.Reference;
 import youyihj.zenutils.api.zenscript.IMultilinePreprocessorFactory;
-import youyihj.zenutils.impl.core.Configuration;
 import youyihj.zenutils.impl.core.LaunchClassLoaderResourceCache;
 import youyihj.zenutils.impl.mixin.custom.CustomMixinPlugin;
 import youyihj.zenutils.impl.mixin.custom.ExtensionCheckInjection;
@@ -44,10 +43,6 @@ public class ZenMixin {
     public static void load() throws Exception {
         ITweaker tweaker = CraftTweakerAPI.tweaker;
         Preconditions.checkState(tweaker instanceof ZenUtilsTweaker, "CraftTweaker ITweaker is not redirected. A mixin config is failed. please report to the mod author!");
-
-        if (!Configuration.fastScriptLoading) {
-            CraftTweakerAPI.logError("Since 1.27.0, mixinzs requires fast script loading mode to be enabled. Please note that this mode changes the behavior of preprocessors.");
-        }
 
         PreprocessorManager preprocessorManager = tweaker.getPreprocessorManager();
         preprocessorManager.registerPreprocessorAction(MixinPreprocessor.NAME, (IMultilinePreprocessorFactory<MixinPreprocessor>) MixinPreprocessor::new);

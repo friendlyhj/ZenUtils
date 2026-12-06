@@ -23,6 +23,8 @@ public class ZenUtilsGlobalEnvironment implements IEnvironmentGlobal {
     private final Map<String, byte[]> classes = new HashMap<>();
     private final Map<String, IZenSymbol> symbols = new HashMap<>();
 
+    private Map<String, byte[]> toLoadClasses = new HashMap<>();
+
     public ZenUtilsGlobalEnvironment(ZenUtilsGlobalEnvironment parent, String loaderName) {
         this.parent = parent;
         this.generator = new ClassNameGenerator("ZenClass" + loaderName);
@@ -79,6 +81,7 @@ public class ZenUtilsGlobalEnvironment implements IEnvironmentGlobal {
     @Override
     public void putClass(String name, byte[] data) {
         classes.put(name, data);
+        toLoadClasses.put(name, data);
     }
 
     @Override
@@ -148,7 +151,9 @@ public class ZenUtilsGlobalEnvironment implements IEnvironmentGlobal {
         return GlobalRegistry.getTypes().getType(type);
     }
 
-    public Map<String, byte[]> getClasses() {
-        return classes;
+    public Map<String, byte[]> toLoadClasses() {
+        Map<String, byte[]> t = toLoadClasses;
+        toLoadClasses = new HashMap<>();
+        return t;
     }
 }

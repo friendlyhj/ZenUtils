@@ -15,14 +15,8 @@ public class Configuration {
     @Config.Comment("Enable RandomTickEvent. It patches hotspot random tick code, which may produce performance loss. Do not enable it if you don't need it. Default: false")
     public static boolean enableRandomTickEvent = false;
 
-    @Config.Comment("Enable fast script loading. It also fixes variables at top level or zenClass are reset after reload. Note: If enabled, ONLY PREPROCESSORS AT SCRIPT HEADER ARE EFFECTIVE. (except mixin scripts) Default: false")
-    public static boolean fastScriptLoading = false;
-
     @Config.Comment("Disable mixin script reload warning. Default: false")
     public static boolean disableMixinScriptReloadWarning = false;
-
-    @Config.Comment("Allow script to access other scripts loaded by previous loaders. The config is only effective when fastScriptLoading is enabled. Default: false")
-    public static boolean crossLoaderAccess = false;
 
     @Config.Comment({
         "Allow insertion of zs execution during mod loading stage",
