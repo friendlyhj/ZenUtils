@@ -215,14 +215,9 @@ public class ZenUtilsTweaker implements ITweaker {
 
         final String loaderName = loader.getMainName();
 
-        String reloadInfix = InternalUtils.getScriptStatus().isDebug() ? base62(startTime) : "";
-        if (!reloadInfix.isEmpty()) {
-            CraftTweakerAPI.logDefault("Reload infix for this load: '" + reloadInfix + "'");
-        }
-
         for (ScriptFile scriptFile : scriptFiles) {
             // update class name generator
-            environmentGlobal.getClassNameGenerator().setPrefix(scriptFile.loaderNamesConcatCapitalized() + reloadInfix);
+            environmentGlobal.getClassNameGenerator().setPrefix(scriptFile.loaderNamesConcatCapitalized());
 
             // check for network side
             if (!scriptFile.shouldBeLoadedOn(getNetworkSide())) {
@@ -247,7 +242,7 @@ public class ZenUtilsTweaker implements ITweaker {
                 }
 
                 parser = new ZenTokener(reader, environmentGlobal.getEnvironment(), filename, scriptFile.areBracketErrorsIgnored());
-                zenParsedFile = new ZenParsedFile(filename, className + reloadInfix, parser, environmentGlobal);
+                zenParsedFile = new ZenParsedFile(filename, className, parser, environmentGlobal);
 
             } catch (IOException ex) {
                 CraftTweakerAPI.logError(getTweakerDescriptor(loaderName) + ": Could not load script " + scriptFile + ": " + ex.getMessage());
