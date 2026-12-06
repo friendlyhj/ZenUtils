@@ -45,7 +45,9 @@ public class ZenGenerationModule {
     }
 
     public void nextPermanent(String loaderName) {
-        permanentCtx.setEnvironment(new ZenUtilsGlobalEnvironment(permanentCtx.getEnvironment(), loaderName));
+        ZenUtilsGlobalEnvironment previous = permanentCtx.getEnvironment();
+        permanentCtx.setEnvironment(new ZenUtilsGlobalEnvironment(previous, loaderName, previous.getScriptReference()));
+        generationCtx.getEnvironment().setParent(permanentCtx.getEnvironment());
     }
 
     public void nextGeneration() {
@@ -53,8 +55,12 @@ public class ZenGenerationModule {
     }
 
     public void nextSyntax(String loaderName) {
-        ZenUtilsGlobalEnvironment lastSyntaxEnvironment = syntaxCtx == null ? null : syntaxCtx.getEnvironment();
-        syntaxCtx = new Context(new MyClassLoader(permanentCtx.getClassLoader()), new ZenUtilsGlobalEnvironment(lastSyntaxEnvironment, loaderName));
+        if (syntaxCtx == null) {
+            syntaxCtx = new Context(new MyClassLoader(permanentCtx.getClassLoader()), new ZenUtilsGlobalEnvironment(null, loaderName));
+        } else {
+            ZenUtilsGlobalEnvironment previous = syntaxCtx.getEnvironment();
+            syntaxCtx.setEnvironment(new ZenUtilsGlobalEnvironment(previous, loaderName, previous.getScriptReference()));
+        }
     }
 
     public void clearSyntaxContext() {
@@ -127,7 +133,7 @@ public class ZenGenerationModule {
                 fileName = fileName.substring(12);
 
             String[] splitName = fileName.replaceAll("\\.zip", "").split(String.format("\\.|\\%s", File.separator));
-            PartialScriptReference reference = SymbolScriptReference.getOrCreateReference(context.getEnvironment());
+            PartialScriptReference reference = context.getEnvironment().getScriptReference();
             if (splitName.length != 0)
                 reference.addScriptOrDirectory(environmentScript, Arrays.copyOfRange(splitName, 0, splitName.length - 1));
         }

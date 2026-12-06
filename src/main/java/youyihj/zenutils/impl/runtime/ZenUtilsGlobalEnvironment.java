@@ -8,6 +8,7 @@ import stanhebben.zenscript.compiler.ClassNameGenerator;
 import stanhebben.zenscript.compiler.IEnvironmentGlobal;
 import stanhebben.zenscript.expression.partial.IPartialExpression;
 import stanhebben.zenscript.symbols.IZenSymbol;
+import stanhebben.zenscript.symbols.SymbolScriptReference;
 import stanhebben.zenscript.type.ZenType;
 import stanhebben.zenscript.util.ZenPosition;
 
@@ -18,16 +19,23 @@ import java.util.*;
  * @author youyihj
  */
 public class ZenUtilsGlobalEnvironment implements IEnvironmentGlobal {
-    private final ZenUtilsGlobalEnvironment parent;
+    private ZenUtilsGlobalEnvironment parent;
     private final ClassNameGenerator generator;
     private final Map<String, byte[]> classes = new HashMap<>();
     private final Map<String, IZenSymbol> symbols = new HashMap<>();
+    private final ScopedScriptReference scriptReference;
 
     private Map<String, byte[]> toLoadClasses = new HashMap<>();
 
     public ZenUtilsGlobalEnvironment(ZenUtilsGlobalEnvironment parent, String loaderName) {
+        this(parent, loaderName, parent == null ? new ScopedScriptReference() : ScopedScriptReference.overlay(parent.getScriptReference()));
+    }
+
+    public ZenUtilsGlobalEnvironment(ZenUtilsGlobalEnvironment parent, String loaderName, ScopedScriptReference scriptReference) {
         this.parent = parent;
         this.generator = new ClassNameGenerator("ZenClass" + loaderName);
+        this.scriptReference = scriptReference;
+        symbols.put("scripts", new SymbolScriptReference(scriptReference));
     }
 
     @Override
@@ -149,6 +157,14 @@ public class ZenUtilsGlobalEnvironment implements IEnvironmentGlobal {
     @Override
     public ZenType getType(Type type) {
         return GlobalRegistry.getTypes().getType(type);
+    }
+
+    public void setParent(ZenUtilsGlobalEnvironment parent) {
+        this.parent = parent;
+    }
+
+    public ScopedScriptReference getScriptReference() {
+        return scriptReference;
     }
 
     public Map<String, byte[]> toLoadClasses() {
