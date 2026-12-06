@@ -15,7 +15,6 @@ import crafttweaker.util.IEventHandler;
 import crafttweaker.util.SuppressErrorFlag;
 import crafttweaker.zenscript.CrtStoringErrorLogger;
 import crafttweaker.zenscript.GlobalRegistry;
-import stanhebben.zenscript.ZenModule;
 import stanhebben.zenscript.ZenParsedFile;
 import stanhebben.zenscript.ZenTokener;
 import stanhebben.zenscript.compiler.IEnvironmentGlobal;
@@ -27,6 +26,7 @@ import youyihj.zenutils.api.reload.IActionReloadCallbackFactory;
 import youyihj.zenutils.api.reload.Reloadable;
 import youyihj.zenutils.impl.core.Configuration;
 import youyihj.zenutils.impl.reload.AnnotatedActionReloadCallback;
+import youyihj.zenutils.impl.reload.ScriptReloader;
 import youyihj.zenutils.impl.util.InternalUtils;
 import youyihj.zenutils.impl.util.ReflectUtils;
 import youyihj.zenutils.impl.zenscript.mixin.ZenMainSchedule;
@@ -37,11 +37,11 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.stream.Collectors;
 
-import static stanhebben.zenscript.ZenModule.compileScripts;
 import static stanhebben.zenscript.ZenModule.extractClassName;
 
 public class ZenUtilsTweaker implements ITweaker {
     private final ITweaker tweaker;
+    private final ZenGenerationModule zenModule = new ZenGenerationModule(CraftTweakerAPI.class.getClassLoader());
     private IScriptProvider scriptProvider;
     private boolean freeze = false;
     private final Queue<ActionReloadCallback<?>> reloadableActions = new ArrayDeque<>();
@@ -266,17 +266,15 @@ public class ZenUtilsTweaker implements ITweaker {
                     continue;
                 }
 
-                compileScripts(className, Collections.singletonList(zenParsedFile), environmentGlobal, scriptFile.isDebugEnabled());
+                Runnable zenMain = zenModule.compileScript(className, zenParsedFile, environmentGlobal, classes, scriptFile.isDebugEnabled(), !ScriptReloader.isReloadableScript(scriptFile), isSyntaxCommand);
 
                 // stops if the execution is disabled
                 if (scriptFile.isExecutionBlocked() || isSyntaxCommand) {
                     continue;
                 }
 
-                ZenModule module = new ZenModule(classes, CraftTweakerAPI.class.getClassLoader());
-                Runnable runnable = module.getMain();
-                if (runnable != null)
-                    ZenMainSchedule.run(scriptFile, runnable);
+                if (zenMain != null)
+                    ZenMainSchedule.run(scriptFile, zenMain);
             } catch (Throwable ex) {
                 CraftTweakerAPI.logError(getTweakerDescriptor(loaderName) + ": Error executing " + scriptFile + ": " + ex.getMessage(), ex);
             }
@@ -413,6 +411,10 @@ public class ZenUtilsTweaker implements ITweaker {
 
     public void freezeActionApplying() {
         this.freeze = true;
+    }
+
+    public void nextReloadGeneration() {
+        zenModule.nextGeneration();
     }
 
     public ITweaker getITweaker() {

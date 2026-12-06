@@ -1,0 +1,254 @@
+package youyihj.zenutils.impl.runtime;
+
+import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.MethodVisitor;
+import org.objectweb.asm.Opcodes;
+import stanhebben.zenscript.ZenParsedFile;
+import stanhebben.zenscript.compiler.*;
+import stanhebben.zenscript.definitions.ParsedFunction;
+import stanhebben.zenscript.definitions.ParsedFunctionArgument;
+import stanhebben.zenscript.definitions.ParsedGlobalValue;
+import stanhebben.zenscript.definitions.zenclasses.ParsedZenClass;
+import stanhebben.zenscript.expression.partial.PartialScriptReference;
+import stanhebben.zenscript.statements.Statement;
+import stanhebben.zenscript.statements.StatementReturn;
+import stanhebben.zenscript.symbols.*;
+import stanhebben.zenscript.type.ZenType;
+import stanhebben.zenscript.util.MethodOutput;
+import youyihj.zenutils.impl.zenscript.mixin.ZenMixin;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+import static stanhebben.zenscript.util.ZenTypeUtil.internal;
+
+/**
+ * @author youyihj
+ */
+public class ZenGenerationModule {
+    private final MyClassLoader permanentClassLoader;
+    private MyClassLoader generationClassLoader;
+
+    public ZenGenerationModule(ClassLoader parentClassLoader) {
+        this.permanentClassLoader = new MyClassLoader(parentClassLoader);
+        nextGeneration();
+    }
+
+    public void nextGeneration() {
+        generationClassLoader = new MyClassLoader(permanentClassLoader);
+    }
+
+    // modified from zs ZenModule
+    public Runnable compileScript(String mainFileName, ZenParsedFile script, IEnvironmentGlobal environmentGlobal, Map<String, byte[]> classes, boolean debug, boolean isPermanent, boolean isSyntax) {
+
+        ClassWriter clsMain = new ZenClassWriter(ClassWriter.COMPUTE_FRAMES);
+        clsMain.visitSource(mainFileName, null);
+
+        clsMain.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC, "__ZenMain__", null, internal(Object.class), new String[]{internal(Runnable.class)});
+        MethodOutput mainRun = new MethodOutput(clsMain, Opcodes.ACC_PUBLIC, "run", "()V", null, null);
+        mainRun.start();
+
+        ClassWriter clsScript = new ZenClassWriter(ClassWriter.COMPUTE_FRAMES);
+        clsScript.visitSource(script.getFileName(), null);
+        EnvironmentClass environmentScript = new EnvironmentClass(clsScript, script.getEnvironment());
+
+        clsScript.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC, script.getClassName().replace('.', '/'), null, internal(Object.class), new String[]{internal(Runnable.class)});
+
+        if (!script.getClasses().isEmpty()) {
+            for (Map.Entry<String, ParsedZenClass> entry : script.getClasses().entrySet()) {
+                environmentScript.putValue(entry.getKey(), new SymbolZenClass(entry.getValue().type), entry.getValue().position);
+            }
+        }
+
+
+        if (!script.getGlobals().isEmpty()) {
+            MethodOutput clinit = new MethodOutput(clsScript, Opcodes.ACC_STATIC, "<clinit>", "()V", null, null);
+            EnvironmentMethod clinitEnvironment = new EnvironmentMethod(clinit, environmentScript);
+            clinit.start();
+
+            for (Map.Entry<String, ParsedGlobalValue> entry : script.getGlobals().entrySet()) {
+                ParsedGlobalValue value = entry.getValue();
+                if (value.isGlobal())
+                    environmentGlobal.putValue(entry.getKey(), new SymbolGlobalValue(value, clinitEnvironment), value.getPosition());
+                else
+                    environmentScript.putValue(entry.getKey(), new SymbolGlobalValue(value, clinitEnvironment), value.getPosition());
+            }
+
+            clinit.ret();
+            clinit.end();
+        }
+
+        if (!script.getFunctions().isEmpty() || !script.getGlobals().isEmpty() || !script.getClasses().isEmpty()) {
+            String fileName = script.getFileName();
+            if (fileName.startsWith("scripts.zip" + File.separator))
+                fileName = fileName.substring(12);
+
+            String[] splitName = fileName.replaceAll("\\.zip", "").split(String.format("\\.|\\%s", File.separator));
+            PartialScriptReference reference = SymbolScriptReference.getOrCreateReference(environmentGlobal);
+            if (splitName.length != 0)
+                reference.addScriptOrDirectory(environmentScript, Arrays.copyOfRange(splitName, 0, splitName.length - 1));
+        }
+
+        for (Map.Entry<String, ParsedFunction> function : script.getFunctions().entrySet()) {
+            ParsedFunction fn = function.getValue();
+            environmentScript.putValue(function.getKey(), new SymbolZenStaticMethod(script.getClassName(), fn.getName(), fn.getSignature(), fn.getArguments(), fn.getReturnType()), fn.getPosition());
+        }
+        for (Map.Entry<String, ParsedFunction> function : script.getFunctions().entrySet()) {
+            ParsedFunction fn = function.getValue();
+
+            String signature = fn.getSignature();
+            MethodOutput methodOutput = new MethodOutput(clsScript, Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, function.getKey(), signature, null, null);
+            EnvironmentMethod methodEnvironment = new EnvironmentMethod(methodOutput, environmentScript);
+
+            List<ParsedFunctionArgument> arguments = function.getValue().getArguments();
+            for (int i = 0, j = 0; i < arguments.size(); i++) {
+                ParsedFunctionArgument argument = arguments.get(i);
+                methodEnvironment.putValue(argument.getName(), new SymbolArgument(i + j, argument.getType()), fn.getPosition());
+                if (argument.getType().isLarge())
+                    ++j;
+            }
+
+            methodOutput.start();
+            Statement[] statements = fn.getStatements();
+            for (Statement statement : statements) {
+                statement.compile(methodEnvironment);
+            }
+            if (function.getValue().getReturnType() != ZenType.VOID) {
+                if (statements.length > 0 && statements[statements.length - 1] instanceof StatementReturn) {
+                    if (((StatementReturn) statements[statements.length - 1]).getExpression() != null) {
+                        fn.getReturnType().defaultValue(fn.getPosition()).compile(true, methodEnvironment);
+                        methodOutput.returnType(fn.getReturnType().toASMType());
+                    }
+                } else {
+                    fn.getReturnType().defaultValue(fn.getPosition()).compile(true, methodEnvironment);
+                    methodOutput.returnType(fn.getReturnType().toASMType());
+                }
+            } else if (statements.length == 0 || !(statements[statements.length - 1] instanceof StatementReturn)) {
+                methodOutput.ret();
+            }
+            methodOutput.end();
+        }
+
+        if (!script.getStatements().isEmpty()) {
+            MethodOutput scriptOutput = new MethodOutput(clsScript, Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "__script__", "()V", null, null);
+            IEnvironmentMethod functionMethod = new EnvironmentMethod(scriptOutput, environmentScript);
+            // scriptOutput.enableDebug();
+            scriptOutput.start();
+            for (Statement statement : script.getStatements()) {
+                statement.compile(functionMethod);
+            }
+            scriptOutput.ret();
+            scriptOutput.end();
+
+            mainRun.invokeStatic(script.getClassName().replace('.', '/'), "__script__", "()V");
+        }
+
+        clsScript.visitEnd();
+        environmentGlobal.putClass(script.getClassName(), clsScript.toByteArray());
+
+        mainRun.ret();
+        mainRun.end();
+        clsMain.visitEnd();
+
+        MethodVisitor constructor = clsMain.visitMethod(Opcodes.ACC_PUBLIC, "<init>", "()V", null, null);
+        constructor.visitCode();
+        constructor.visitVarInsn(Opcodes.ALOAD, 0);
+        constructor.visitMethodInsn(Opcodes.INVOKESPECIAL, "java/lang/Object", "<init>", "()V", false);
+        constructor.visitInsn(Opcodes.RETURN);
+        constructor.visitMaxs(0, 0);
+        constructor.visitEnd();
+
+        // debug: output classes
+        if (debug) {
+            try {
+                File outputDir = new File("generated");
+                outputDir.mkdir();
+
+                for (String className : environmentGlobal.getClassNames()) {
+                    File outputFile = new File(outputDir, className.replace('.', '/') + ".class");
+
+                    if (!outputFile.getParentFile().exists()) {
+                        outputFile.getParentFile().mkdirs();
+                    }
+
+                    FileOutputStream output = new FileOutputStream(outputFile);
+                    output.write(environmentGlobal.getClass(className));
+                    output.close();
+                }
+            } catch (IOException ex) {
+                ex.printStackTrace();
+            }
+        }
+
+        MyClassLoader usedClassLoader = isPermanent ? permanentClassLoader : generationClassLoader;
+        usedClassLoader = isSyntax ? new MyClassLoader(usedClassLoader) : usedClassLoader;
+        usedClassLoader.submit(classes);
+        MyClassLoader zenMainClassLoader = new MyClassLoader(usedClassLoader);
+        zenMainClassLoader.submit("__ZenMain__", clsMain.toByteArray());
+        try {
+            return (Runnable) zenMainClassLoader.loadClass("__ZenMain__").newInstance();
+        } catch(InstantiationException | IllegalAccessException | ClassNotFoundException e) {
+            return null;
+        }
+    }
+
+    public static class MyClassLoader extends ClassLoader {
+        private final Map<String, Class<?>> classes = new HashMap<>();
+        private final Map<String, byte[]> classBytes = new HashMap<>();
+
+        public MyClassLoader(ClassLoader parent) {
+            super(parent);
+        }
+
+        public void submit(String className, byte[] bytes) {
+            classBytes.put(className, bytes);
+        }
+
+        public void submit(Map<String, byte[]> bytecodes) {
+            classBytes.putAll(bytecodes);
+        }
+
+        @Override
+        public Class<?> findClass(String name) throws ClassNotFoundException {
+            if (ZenMixin.isNonMixinClassInjected(name)) {
+                return super.findClass(name);
+            }
+
+            if (classes.containsKey(name)) {
+                return classes.get(name);
+            }
+
+            if (classBytes.containsKey(name)) {
+                byte[] bytes = classBytes.get(name);
+                classes.put(name, defineClass(name, bytes, 0, bytes.length));
+                return classes.get(name);
+            }
+
+            return super.findClass(name);
+        }
+
+        @Override
+        public Class<?> loadClass(String name) throws ClassNotFoundException {
+            if (ZenMixin.isNonMixinClassInjected(name)) {
+                return super.findClass(name);
+            }
+
+            if (classes.containsKey(name)) {
+                return classes.get(name);
+            }
+
+            if (classBytes.containsKey(name)) {
+                byte[] bytes = classBytes.get(name);
+                classes.put(name, defineClass(name, bytes, 0, bytes.length));
+                return classes.get(name);
+            }
+
+            return super.findClass(name);
+        }
+    }
+}

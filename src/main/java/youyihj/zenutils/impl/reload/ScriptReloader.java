@@ -3,11 +3,13 @@ package youyihj.zenutils.impl.reload;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Lists;
 import crafttweaker.CraftTweakerAPI;
+import crafttweaker.runtime.ScriptFile;
 import crafttweaker.runtime.ScriptLoader;
 import youyihj.zenutils.ZenUtils;
 import youyihj.zenutils.api.preprocessor.ReloadablePreprocessor;
 import youyihj.zenutils.impl.runtime.ZenUtilsLogger;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 
@@ -33,6 +35,10 @@ public class ScriptReloader {
         return reloadableLoaders;
     }
 
+    public static boolean isReloadableScript(ScriptFile scriptFile) {
+        return Arrays.stream(scriptFile.getLoaderNames()).anyMatch(reloadableLoaders::contains);
+    }
+
     // go to ReloadCommand#reloadScripts
     /* package-private */ static boolean reloadScripts() {
         ScriptLoader loader = new ScriptLoader(reloadableLoaders.toArray(new String[0]));
@@ -47,7 +53,8 @@ public class ScriptReloader {
 //        }
         loader.setLoaderStage(ScriptLoader.LoaderStage.NOT_LOADED);
 //        logger.clear();
-        CraftTweakerAPI.tweaker.loadScript(false, loader);
+        ZenUtils.tweaker.nextReloadGeneration();
+        ZenUtils.tweaker.loadScript(false, loader);
         return loader.getLoaderStage() != ScriptLoader.LoaderStage.ERROR;
     }
 }
