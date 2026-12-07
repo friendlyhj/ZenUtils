@@ -52,14 +52,14 @@ public class GenericEventManagerImpl {
         Constructor<? extends T> constructor = findProperCTEventConstructor(implementationClass);
         Class<? extends Event> forgeEventClass = constructor.getParameterTypes()[0].asSubclass(Event.class);
         try {
-            CraftTweakerAPI.apply(new EventHandlerRegisterAction(new CTEventHandlerAdapter<>(eventHandler, constructor, receiveCanceled), getListenerList(forgeEventClass), priority, busID, typeOfT.getSimpleName()));
+            CraftTweakerAPI.apply(new EventHandlerRegisterAction(new CTEventHandlerAdapter<>(eventHandler, constructor, receiveCanceled), getListenerList(forgeEventClass), priority, busID, typeOfT.getSimpleName(), InternalUtils.isInPermanentContext(eventHandler)));
         } catch (IllegalAccessException e) {
             throw new EventHandlerRegisterException("Event constructor is not public", e);
         }
     }
 
     private static <T extends Event> void registerNativeEventHandler(IEventHandler<T> eventHandler, Class<T> typeOfT, EventPriority priority, boolean receiveCanceled, int busID) throws EventHandlerRegisterException {
-        CraftTweakerAPI.apply(new EventHandlerRegisterAction(new CTNativeEventHandlerAdapter<>(eventHandler, receiveCanceled), getListenerList(typeOfT), priority, busID, typeOfT.getSimpleName()));
+        CraftTweakerAPI.apply(new EventHandlerRegisterAction(new CTNativeEventHandlerAdapter<>(eventHandler, receiveCanceled), getListenerList(typeOfT), priority, busID, typeOfT.getSimpleName(), InternalUtils.isInPermanentContext(eventHandler)));
     }
 
     @SuppressWarnings({"unchecked"})

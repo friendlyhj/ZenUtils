@@ -15,18 +15,16 @@ import crafttweaker.util.IEventHandler;
 import crafttweaker.util.SuppressErrorFlag;
 import crafttweaker.zenscript.CrtStoringErrorLogger;
 import crafttweaker.zenscript.GlobalRegistry;
-import stanhebben.zenscript.ZenModule;
 import stanhebben.zenscript.ZenParsedFile;
 import stanhebben.zenscript.ZenTokener;
-import stanhebben.zenscript.compiler.IEnvironmentGlobal;
 import stanhebben.zenscript.compiler.TypeRegistry;
 import stanhebben.zenscript.parser.ParseException;
 import stanhebben.zenscript.type.ZenType;
 import youyihj.zenutils.api.reload.ActionReloadCallback;
 import youyihj.zenutils.api.reload.IActionReloadCallbackFactory;
 import youyihj.zenutils.api.reload.Reloadable;
-import youyihj.zenutils.impl.core.Configuration;
 import youyihj.zenutils.impl.reload.AnnotatedActionReloadCallback;
+import youyihj.zenutils.impl.reload.ScriptReloader;
 import youyihj.zenutils.impl.util.InternalUtils;
 import youyihj.zenutils.impl.util.ReflectUtils;
 import youyihj.zenutils.impl.zenscript.mixin.ZenMainSchedule;
@@ -37,11 +35,11 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.stream.Collectors;
 
-import static stanhebben.zenscript.ZenModule.compileScripts;
 import static stanhebben.zenscript.ZenModule.extractClassName;
 
 public class ZenUtilsTweaker implements ITweaker {
     private final ITweaker tweaker;
+    private ZenGenerationModule zenModule = null;
     private IScriptProvider scriptProvider;
     private boolean freeze = false;
     private final Queue<ActionReloadCallback<?>> reloadableActions = new ArrayDeque<>();
@@ -50,9 +48,6 @@ public class ZenUtilsTweaker implements ITweaker {
 
     private boolean scriptDispatched = false;
     private final Multimap<String, ScriptFile> loaderTasks = ArrayListMultimap.create();
-
-    private ZenUtilsGlobalEnvironment lastEnvironment = null;
-    private ZenUtilsGlobalEnvironment lastSyntaxEnvironment = null;
 
     public ZenUtilsTweaker(ITweaker tweaker) {
         this.tweaker = tweaker;
@@ -155,11 +150,6 @@ public class ZenUtilsTweaker implements ITweaker {
             return false;
         }
 
-        if (!Configuration.fastScriptLoading) {
-            tweaker.loadScript(isSyntaxCommand, loader);
-            return loader.getLoaderStage() == ScriptLoader.LoaderStage.LOADED_SUCCESSFUL;
-        }
-
         if (!scriptDispatched) {
             CraftTweakerAPI.logInfo("Fast script loading enabled.");
             long startTime = System.currentTimeMillis();
@@ -188,22 +178,14 @@ public class ZenUtilsTweaker implements ITweaker {
         boolean loadSuccessful = true;
         ((CrtStoringErrorLogger) GlobalRegistry.getErrors()).clear();
 
-        Map<String, byte[]> classes;
-        IEnvironmentGlobal environmentGlobal;
-
-        if (Configuration.crossLoaderAccess) {
-            ZenUtilsGlobalEnvironment environment = new ZenUtilsGlobalEnvironment(isSyntaxCommand ? lastSyntaxEnvironment : lastEnvironment, loader.getMainName());
-            environmentGlobal = environment;
-            if (InternalUtils.getScriptStatus() == ScriptStatus.INIT) {
-                lastEnvironment = environment;
-            }
-            if (isSyntaxCommand) {
-                lastSyntaxEnvironment = environment;
-            }
-            classes = environment.getClasses();
-        } else {
-            classes = new HashMap<>();
-            environmentGlobal = GlobalRegistry.makeGlobalEnvironment(classes, loader.getMainName());
+        if (zenModule == null) {
+            zenModule = new ZenGenerationModule(CraftTweakerAPI.class.getClassLoader(), new ZenUtilsGlobalEnvironment(null, loader.getMainName()));
+        } else if (InternalUtils.getScriptStatus() == ScriptStatus.INIT) {
+            zenModule.nextPermanent(loader.getMainName());
+        } else if (InternalUtils.getScriptStatus() == ScriptStatus.RELOAD) {
+            zenModule.nextGeneration();
+        } else if (InternalUtils.getScriptStatus() == ScriptStatus.SYNTAX) {
+            zenModule.nextSyntax(loader.getMainName());
         }
 
         long startTime = System.currentTimeMillis();
@@ -215,14 +197,11 @@ public class ZenUtilsTweaker implements ITweaker {
 
         final String loaderName = loader.getMainName();
 
-        String reloadInfix = InternalUtils.getScriptStatus().isDebug() ? base62(startTime) : "";
-        if (!reloadInfix.isEmpty()) {
-            CraftTweakerAPI.logDefault("Reload infix for this load: '" + reloadInfix + "'");
-        }
-
         for (ScriptFile scriptFile : scriptFiles) {
+            boolean isPermanent = !ScriptReloader.isReloadableScript(scriptFile);
+
             // update class name generator
-            environmentGlobal.getClassNameGenerator().setPrefix(scriptFile.loaderNamesConcatCapitalized() + reloadInfix);
+            zenModule.setClassNamePrefix(scriptFile.loaderNamesConcatCapitalized(), isPermanent, isSyntaxCommand);
 
             // check for network side
             if (!scriptFile.shouldBeLoadedOn(getNetworkSide())) {
@@ -246,8 +225,8 @@ public class ZenUtilsTweaker implements ITweaker {
                     continue;
                 }
 
-                parser = new ZenTokener(reader, environmentGlobal.getEnvironment(), filename, scriptFile.areBracketErrorsIgnored());
-                zenParsedFile = new ZenParsedFile(filename, className + reloadInfix, parser, environmentGlobal);
+                parser = new ZenTokener(reader, zenModule.getContext(isPermanent, isSyntaxCommand).getEnvironment().getEnvironment(), filename, scriptFile.areBracketErrorsIgnored());
+                zenParsedFile = new ZenParsedFile(filename, className, parser, zenModule.getContext(isPermanent, isSyntaxCommand).getEnvironment());
 
             } catch (IOException ex) {
                 CraftTweakerAPI.logError(getTweakerDescriptor(loaderName) + ": Could not load script " + scriptFile + ": " + ex.getMessage());
@@ -266,17 +245,15 @@ public class ZenUtilsTweaker implements ITweaker {
                     continue;
                 }
 
-                compileScripts(className, Collections.singletonList(zenParsedFile), environmentGlobal, scriptFile.isDebugEnabled());
+                Runnable zenMain = zenModule.compileScript(className, zenParsedFile, scriptFile.isDebugEnabled(), isPermanent, isSyntaxCommand);
 
                 // stops if the execution is disabled
                 if (scriptFile.isExecutionBlocked() || isSyntaxCommand) {
                     continue;
                 }
 
-                ZenModule module = new ZenModule(classes, CraftTweakerAPI.class.getClassLoader());
-                Runnable runnable = module.getMain();
-                if (runnable != null)
-                    ZenMainSchedule.run(scriptFile, runnable);
+                if (zenMain != null)
+                    ZenMainSchedule.run(scriptFile, zenMain);
             } catch (Throwable ex) {
                 CraftTweakerAPI.logError(getTweakerDescriptor(loaderName) + ": Error executing " + scriptFile + ": " + ex.getMessage(), ex);
             }
@@ -293,9 +270,6 @@ public class ZenUtilsTweaker implements ITweaker {
     }
 
     private boolean loadScriptInternal(boolean isSyntaxCommand, String loaderName) {
-        if (!Configuration.fastScriptLoading) {
-            return tweaker.loadScript(isSyntaxCommand, loaderName);
-        }
         return loadScriptInternal(isSyntaxCommand, getOrCreateLoader(loaderName).removeDelay(loaderName));
     }
 
@@ -363,42 +337,27 @@ public class ZenUtilsTweaker implements ITweaker {
 
     @Override
     public void registerLoadStartedEvent(IEventHandler<CrTLoaderLoadingEvent.Started> eventHandler) {
-        if (Configuration.fastScriptLoading) {
-            CraftTweakerAPI.logWarning("Fast script loading disabled registerLoadStartedEvent. Please tell the mod author!");
-        }
-        tweaker.registerLoadStartedEvent(eventHandler);
+        CraftTweakerAPI.logWarning("Fast script loading disabled registerLoadStartedEvent. Please tell the mod author!");
     }
 
     @Override
     public void registerLoadFinishedEvent(IEventHandler<CrTLoaderLoadingEvent.Finished> eventHandler) {
-        if (Configuration.fastScriptLoading) {
-            CraftTweakerAPI.logWarning("Fast script loading disabled registerLoadFinishedEvent. Please tell the mod author!");
-        }
-        tweaker.registerLoadFinishedEvent(eventHandler);
+        CraftTweakerAPI.logWarning("Fast script loading disabled registerLoadFinishedEvent. Please tell the mod author!");
     }
 
     @Override
     public void registerLoadAbortedEvent(IEventHandler<CrTLoaderLoadingEvent.Aborted> eventHandler) {
-        if (Configuration.fastScriptLoading) {
-            CraftTweakerAPI.logWarning("Fast script loading disabled registerLoadAbortedEvent. Please tell the mod author!");
-        }
-        tweaker.registerLoadAbortedEvent(eventHandler);
+        CraftTweakerAPI.logWarning("Fast script loading disabled registerLoadAbortedEvent. Please tell the mod author!");
     }
 
     @Override
     public void registerScriptLoadPreEvent(IEventHandler<CrTScriptLoadingEvent.Pre> eventHandler) {
-        if (Configuration.fastScriptLoading) {
-            CraftTweakerAPI.logWarning("Fast script loading disabled registerScriptLoadPreEvent. Please tell the mod author!");
-        }
-        tweaker.registerScriptLoadPreEvent(eventHandler);
+        CraftTweakerAPI.logWarning("Fast script loading disabled registerScriptLoadPreEvent. Please tell the mod author!");
     }
 
     @Override
     public void registerScriptLoadPostEvent(IEventHandler<CrTScriptLoadingEvent.Post> eventHandler) {
-        if (Configuration.fastScriptLoading) {
-            CraftTweakerAPI.logWarning("Fast script loading disabled registerScriptLoadPostEvent. Please tell the mod author!");
-        }
-        tweaker.registerScriptLoadPostEvent(eventHandler);
+        CraftTweakerAPI.logWarning("Fast script loading disabled registerScriptLoadPostEvent. Please tell the mod author!");
     }
 
     @Override
@@ -413,6 +372,10 @@ public class ZenUtilsTweaker implements ITweaker {
 
     public void freezeActionApplying() {
         this.freeze = true;
+    }
+
+    public ZenGenerationModule getZenModule() {
+        return zenModule;
     }
 
     public ITweaker getITweaker() {
@@ -445,10 +408,6 @@ public class ZenUtilsTweaker implements ITweaker {
 
     public String getCurrentLoader() {
         return currentLoader;
-    }
-
-    public void finishSyntaxCommand() {
-        lastSyntaxEnvironment = null;
     }
 
     private boolean validateAction(IAction action) {

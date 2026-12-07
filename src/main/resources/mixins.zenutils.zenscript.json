@@ -35,7 +35,6 @@
     "MixinTemplateStringTokener",
     "MixinTokenStream",
     "MixinTypeRegistry",
-    "MixinZenClassLoader",
     "MixinZenTokener",
     "MixinZenType",
     "MixinZenTypeArrayBasic",

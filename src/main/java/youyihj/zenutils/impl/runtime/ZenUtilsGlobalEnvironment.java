@@ -8,6 +8,7 @@ import stanhebben.zenscript.compiler.ClassNameGenerator;
 import stanhebben.zenscript.compiler.IEnvironmentGlobal;
 import stanhebben.zenscript.expression.partial.IPartialExpression;
 import stanhebben.zenscript.symbols.IZenSymbol;
+import stanhebben.zenscript.symbols.SymbolScriptReference;
 import stanhebben.zenscript.type.ZenType;
 import stanhebben.zenscript.util.ZenPosition;
 
@@ -18,14 +19,22 @@ import java.util.*;
  * @author youyihj
  */
 public class ZenUtilsGlobalEnvironment implements IEnvironmentGlobal {
-    private final ZenUtilsGlobalEnvironment parent;
+    private ZenUtilsGlobalEnvironment parent;
     private final ClassNameGenerator generator;
     private final Map<String, byte[]> classes = new HashMap<>();
     private final Map<String, IZenSymbol> symbols = new HashMap<>();
+    private final ScopedScriptReference scriptReference;
+    private final Map<String, byte[]> pendingClasses = new HashMap<>();
 
     public ZenUtilsGlobalEnvironment(ZenUtilsGlobalEnvironment parent, String loaderName) {
+        this(parent, loaderName, parent == null ? new ScopedScriptReference() : ScopedScriptReference.overlay(parent.getScriptReference()));
+    }
+
+    public ZenUtilsGlobalEnvironment(ZenUtilsGlobalEnvironment parent, String loaderName, ScopedScriptReference scriptReference) {
         this.parent = parent;
         this.generator = new ClassNameGenerator("ZenClass" + loaderName);
+        this.scriptReference = scriptReference;
+        symbols.put("scripts", new SymbolScriptReference(scriptReference));
     }
 
     @Override
@@ -79,6 +88,11 @@ public class ZenUtilsGlobalEnvironment implements IEnvironmentGlobal {
     @Override
     public void putClass(String name, byte[] data) {
         classes.put(name, data);
+        if (data.length != 0) {
+            pendingClasses.put(name, data);
+        } else {
+            pendingClasses.remove(name);
+        }
     }
 
     @Override
@@ -148,7 +162,32 @@ public class ZenUtilsGlobalEnvironment implements IEnvironmentGlobal {
         return GlobalRegistry.getTypes().getType(type);
     }
 
-    public Map<String, byte[]> getClasses() {
-        return classes;
+    public void setParent(ZenUtilsGlobalEnvironment parent) {
+        this.parent = parent;
+    }
+
+    public ScopedScriptReference getScriptReference() {
+        return scriptReference;
+    }
+
+    public Map<String, byte[]> pendingClasses() {
+        return new HashMap<>(pendingClasses);
+    }
+
+    public void clearPendingClasses() {
+        pendingClasses.clear();
+    }
+
+    public byte[] getLocalClass(String name) {
+        return classes.get(name);
+    }
+
+    public void removeLocalClass(String name) {
+        classes.remove(name);
+        pendingClasses.remove(name);
+    }
+
+    public void registerSharedClass(String name, byte[] bytes) {
+        classes.putIfAbsent(name, bytes);
     }
 }
