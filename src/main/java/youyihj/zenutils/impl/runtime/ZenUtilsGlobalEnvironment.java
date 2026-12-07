@@ -88,7 +88,11 @@ public class ZenUtilsGlobalEnvironment implements IEnvironmentGlobal {
     @Override
     public void putClass(String name, byte[] data) {
         classes.put(name, data);
-        pendingClasses.put(name, data);
+        if (data.length != 0) {
+            pendingClasses.put(name, data);
+        } else {
+            pendingClasses.remove(name);
+        }
     }
 
     @Override

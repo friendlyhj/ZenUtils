@@ -256,7 +256,6 @@ public class ZenUtilsTweaker implements ITweaker {
                     ZenMainSchedule.run(scriptFile, zenMain);
             } catch (Throwable ex) {
                 CraftTweakerAPI.logError(getTweakerDescriptor(loaderName) + ": Error executing " + scriptFile + ": " + ex.getMessage(), ex);
-                loadSuccessful = false;
             }
         }
 

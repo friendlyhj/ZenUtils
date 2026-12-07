@@ -274,6 +274,10 @@ public class ZenGenerationModule {
     }
 
     private static String getGeneratedInterfaceDescriptor(byte[] bytecode) {
+        if (bytecode == null || bytecode.length == 0) {
+            return null;
+        }
+
         ClassReader reader = new ClassReader(bytecode);
         if (!reader.getClassName().endsWith("_generated_interface")) {
             return null;
