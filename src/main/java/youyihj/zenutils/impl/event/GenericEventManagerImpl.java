@@ -3,14 +3,15 @@ package youyihj.zenutils.impl.event;
 import crafttweaker.CraftTweakerAPI;
 import crafttweaker.util.IEventHandler;
 import net.minecraftforge.fml.common.discovery.ASMDataTable;
-import net.minecraftforge.fml.common.eventhandler.Event;
-import net.minecraftforge.fml.common.eventhandler.EventPriority;
-import net.minecraftforge.fml.common.eventhandler.IEventListener;
+import net.minecraftforge.fml.common.eventhandler.*;
+import youyihj.zenutils.Reference;
 import youyihj.zenutils.impl.util.InternalUtils;
 
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
 import java.lang.reflect.Type;
 import java.util.Set;
 
@@ -18,6 +19,24 @@ import java.util.Set;
  * @author youyihj
  */
 public class GenericEventManagerImpl {
+    private static final MethodHandle OUTLANDS_LISTENER_LIST_OF;
+
+    static {
+        if (Reference.IS_OUTLANDS) {
+            try {
+                Field lookup$impl_lookup = MethodHandles.Lookup.class.getDeclaredField("IMPL_LOOKUP");
+                lookup$impl_lookup.setAccessible(true);
+                MethodHandles.Lookup lookup = ((MethodHandles.Lookup) lookup$impl_lookup.get(null)).in(EventBus.class);
+                //noinspection JavaLangInvokeHandleSignature
+                OUTLANDS_LISTENER_LIST_OF = lookup.findStatic(EventBus.class, "listenerListOf", MethodType.methodType(ListenerList.class, Class.class));
+            } catch (ReflectiveOperationException e) {
+                throw new RuntimeException(e);
+            }
+        } else {
+            OUTLANDS_LISTENER_LIST_OF = null;
+        }
+    }
+
     @SuppressWarnings("unchecked")
     public static <T> void register(IEventHandler<T> eventHandler, EventPriority priority, boolean receiveCanceled, int busID) throws EventHandlerRegisterException {
         Class<T> eventType = getEventType(eventHandler);
@@ -31,28 +50,16 @@ public class GenericEventManagerImpl {
     private static <T> void registerCTEventHandler(IEventHandler<T> eventHandler, Class<T> typeOfT, EventPriority priority, boolean receiveCanceled, int busID) throws EventHandlerRegisterException {
         Class<? extends T> implementationClass = typeOfT.isInterface() ? findImplementationClass(typeOfT) : typeOfT;
         Constructor<? extends T> constructor = findProperCTEventConstructor(implementationClass);
-        Class<?> forgeEventClass = constructor.getParameterTypes()[0];
-        Event forgeEvent;
+        Class<? extends Event> forgeEventClass = constructor.getParameterTypes()[0].asSubclass(Event.class);
         try {
-            forgeEvent = ((Event) forgeEventClass.newInstance());
-        } catch (InstantiationException | IllegalAccessException e) {
-            throw new EventHandlerRegisterException("Failed to construct forge event: " + typeOfT, e);
-        }
-        try {
-            CraftTweakerAPI.apply(new EventHandlerRegisterAction(new CTEventHandlerAdapter<>(eventHandler, constructor, receiveCanceled), forgeEvent.getListenerList(), priority, busID, typeOfT.getSimpleName(), InternalUtils.isInPermanentContext(eventHandler)));
+            CraftTweakerAPI.apply(new EventHandlerRegisterAction(new CTEventHandlerAdapter<>(eventHandler, constructor, receiveCanceled), getListenerList(forgeEventClass), priority, busID, typeOfT.getSimpleName(), InternalUtils.isInPermanentContext(eventHandler)));
         } catch (IllegalAccessException e) {
             throw new EventHandlerRegisterException("Event constructor is not public", e);
         }
     }
 
     private static <T extends Event> void registerNativeEventHandler(IEventHandler<T> eventHandler, Class<T> typeOfT, EventPriority priority, boolean receiveCanceled, int busID) throws EventHandlerRegisterException {
-        Event forgeEvent;
-        try {
-            forgeEvent = typeOfT.newInstance();
-        } catch (InstantiationException | IllegalAccessException e) {
-            throw new EventHandlerRegisterException("Failed to construct forge event", e);
-        }
-        CraftTweakerAPI.apply(new EventHandlerRegisterAction(new CTNativeEventHandlerAdapter<>(eventHandler, receiveCanceled), forgeEvent.getListenerList(), priority, busID, typeOfT.getSimpleName(), InternalUtils.isInPermanentContext(eventHandler)));
+        CraftTweakerAPI.apply(new EventHandlerRegisterAction(new CTNativeEventHandlerAdapter<>(eventHandler, receiveCanceled), getListenerList(typeOfT), priority, busID, typeOfT.getSimpleName(), InternalUtils.isInPermanentContext(eventHandler)));
     }
 
     @SuppressWarnings({"unchecked"})
@@ -97,6 +104,22 @@ public class GenericEventManagerImpl {
             }
         }
         throw new EventHandlerRegisterException("The implementation class: " + ctEventClass + " doesn't have proper constructor");
+    }
+
+    private static ListenerList getListenerList(Class<? extends Event> eventType) throws EventHandlerRegisterException {
+        if (!Reference.IS_OUTLANDS) {
+            try {
+                return eventType.newInstance().getListenerList();
+            } catch (InstantiationException | IllegalAccessException e) {
+                throw new EventHandlerRegisterException("Failed to construct forge event", e);
+            }
+        } else {
+            try {
+                return (ListenerList) OUTLANDS_LISTENER_LIST_OF.invokeExact(eventType);
+            } catch (Throwable e) {
+                throw new EventHandlerRegisterException("Failed to get listener list of forge event", e);
+            }
+        }
     }
 
     private static class CTEventHandlerAdapter<T> implements IEventListener {
