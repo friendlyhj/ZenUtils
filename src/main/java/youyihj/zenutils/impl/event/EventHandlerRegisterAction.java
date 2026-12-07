@@ -17,13 +17,15 @@ public class EventHandlerRegisterAction implements IAction {
     private final EventPriority priority;
     private final int busID;
     private final String eventName;
+    private final boolean permanent;
 
-    public EventHandlerRegisterAction(IEventListener listener, ListenerList listenerList, EventPriority priority, int busID, String eventName) {
+    public EventHandlerRegisterAction(IEventListener listener, ListenerList listenerList, EventPriority priority, int busID, String eventName, boolean permanent) {
         this.listener = listener;
         this.listenerList = listenerList;
         this.priority = priority;
         this.busID = busID;
         this.eventName = eventName;
+        this.permanent = permanent;
     }
 
     @Override
@@ -33,7 +35,9 @@ public class EventHandlerRegisterAction implements IAction {
 
     @ReflectionInvoked
     public void undo() {
-        listenerList.unregister(busID, listener);
+        if (!permanent) {
+            listenerList.unregister(busID, listener);
+        }
     }
 
     @Override

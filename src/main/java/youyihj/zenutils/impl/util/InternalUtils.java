@@ -5,12 +5,13 @@ import com.google.common.base.Suppliers;
 import com.google.common.reflect.TypeToken;
 import crafttweaker.api.data.DataMap;
 import crafttweaker.api.data.IData;
-import crafttweaker.util.EventList;
+import crafttweaker.api.event.IEventHandle;
 import net.minecraft.launchwrapper.Launch;
 import net.minecraftforge.fml.common.Loader;
 import net.minecraftforge.fml.common.discovery.ASMDataTable;
 import org.spongepowered.asm.service.MixinService;
 import youyihj.zenutils.Reference;
+import youyihj.zenutils.ZenUtils;
 import youyihj.zenutils.impl.core.ConfigAccessTransformer;
 import youyihj.zenutils.impl.member.ClassDataFetcher;
 import youyihj.zenutils.impl.member.bytecode.BundledBytesProvider;
@@ -39,7 +40,7 @@ import java.util.function.Supplier;
 public final class InternalUtils {
     public static ASMDataTable asmDataTable;
 
-    private static final List<Runnable> ALL_EVENT_LISTS_CLEAR_ACTIONS = new ArrayList<>();
+    private static final List<IEventHandle> GENERATION_EVENT_HANDLES = new ArrayList<>();
     private static final Supplier<ClassDataFetcher> CLASS_DATA_FETCHER = Suppliers.memoize(() -> {
         try {
             return new BytecodeClassDataFetcher(
@@ -92,12 +93,13 @@ public final class InternalUtils {
         return isModLoaded(Reference.MOD_COT);
     }
 
-    public static void registerEventList(EventList<?> eventList) {
-        ALL_EVENT_LISTS_CLEAR_ACTIONS.add(eventList::clear);
+    public static void registerGenerationEventHandle(IEventHandle handle) {
+        GENERATION_EVENT_HANDLES.add(handle);
     }
 
-    public static void cleanAllEventLists() {
-        ALL_EVENT_LISTS_CLEAR_ACTIONS.forEach(Runnable::run);
+    public static void cleanGenerationEventHandle() {
+        GENERATION_EVENT_HANDLES.forEach(IEventHandle::close);
+        GENERATION_EVENT_HANDLES.clear();
     }
 
     public static void setScriptStatus(ScriptStatus scriptStatus) {
@@ -172,5 +174,9 @@ public final class InternalUtils {
             }
         }
         return false;
+    }
+
+    public static boolean isInPermanentContext(Object object) {
+        return object.getClass().getClassLoader() == ZenUtils.tweaker.getZenModule().getContext(true, false).getClassLoader();
     }
 }

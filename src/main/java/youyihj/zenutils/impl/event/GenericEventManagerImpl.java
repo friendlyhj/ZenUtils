@@ -39,7 +39,7 @@ public class GenericEventManagerImpl {
             throw new EventHandlerRegisterException("Failed to construct forge event: " + typeOfT, e);
         }
         try {
-            CraftTweakerAPI.apply(new EventHandlerRegisterAction(new CTEventHandlerAdapter<>(eventHandler, constructor, receiveCanceled), forgeEvent.getListenerList(), priority, busID, typeOfT.getSimpleName()));
+            CraftTweakerAPI.apply(new EventHandlerRegisterAction(new CTEventHandlerAdapter<>(eventHandler, constructor, receiveCanceled), forgeEvent.getListenerList(), priority, busID, typeOfT.getSimpleName(), InternalUtils.isInPermanentContext(eventHandler)));
         } catch (IllegalAccessException e) {
             throw new EventHandlerRegisterException("Event constructor is not public", e);
         }
@@ -52,7 +52,7 @@ public class GenericEventManagerImpl {
         } catch (InstantiationException | IllegalAccessException e) {
             throw new EventHandlerRegisterException("Failed to construct forge event", e);
         }
-        CraftTweakerAPI.apply(new EventHandlerRegisterAction(new CTNativeEventHandlerAdapter<>(eventHandler, receiveCanceled), forgeEvent.getListenerList(), priority, busID, typeOfT.getSimpleName()));
+        CraftTweakerAPI.apply(new EventHandlerRegisterAction(new CTNativeEventHandlerAdapter<>(eventHandler, receiveCanceled), forgeEvent.getListenerList(), priority, busID, typeOfT.getSimpleName(), InternalUtils.isInPermanentContext(eventHandler)));
     }
 
     @SuppressWarnings({"unchecked"})

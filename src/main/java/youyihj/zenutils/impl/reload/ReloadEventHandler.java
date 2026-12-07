@@ -31,7 +31,7 @@ import java.util.List;
 public class ReloadEventHandler {
     @SubscribeEvent(priority = EventPriority.LOW)
     public static void onReloadPre(ScriptReloadEvent.Pre event) {
-        InternalUtils.cleanAllEventLists();
+        InternalUtils.cleanGenerationEventHandle();
         reRegisterInternalEvents();
         refreshEntityDrops();
         // remove duplicate recipe name warning, since we don't register new recipes
