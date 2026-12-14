@@ -53,7 +53,7 @@ public class ZenMixin {
         tweaker.loadScript(false, MixinPreprocessor.NAME);
         ImmutableMap.Builder<String, byte[]> injectedClassesBuilder = ImmutableMap.builder();
 
-        tweaker.getZenModule().getPermanentClasses().forEach((name, bytecode) -> {
+        tweaker.getZenModule().getBootstrapClasses().forEach((name, bytecode) -> {
             if (name.startsWith("youyihj/zenutils/impl/mixin/custom/")) {
                 injectedClassesBuilder.put(name.replace('/', '.'), bytecode);
                 String classSimpleName = name.substring("youyihj/zenutils/impl/mixin/custom/".length());

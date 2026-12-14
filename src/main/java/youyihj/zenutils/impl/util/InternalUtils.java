@@ -177,6 +177,6 @@ public final class InternalUtils {
     }
 
     public static boolean isInPermanentContext(Object object) {
-        return object.getClass().getClassLoader() == ZenUtils.tweaker.getZenModule().getContext(true, false).getClassLoader();
+        return ZenUtils.tweaker.getZenModule().isPermanentClass(object.getClass());
     }
 }

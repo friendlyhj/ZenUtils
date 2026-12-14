@@ -6,6 +6,7 @@ import stanhebben.zenscript.expression.ExpressionInvalid;
 import stanhebben.zenscript.expression.partial.IPartialExpression;
 import stanhebben.zenscript.expression.partial.PartialScriptReference;
 import stanhebben.zenscript.util.ZenPosition;
+import youyihj.zenutils.impl.mixin.itf.IEnvironmentClassExtension;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -75,9 +76,11 @@ public final class ScopedScriptReference extends PartialScriptReference {
         EnvironmentClass script = resolveScript();
 
         if (script != null) {
-            IPartialExpression result = script.getValue(name, position);
+            IPartialExpression result = ((IEnvironmentClassExtension) script).getLocalValue(name, position);
             if (result != null) {
                 return result;
+            } else {
+                return environment.getValue(name, position);
             }
         }
         environment.error(position, "Could not get reference: " + name);

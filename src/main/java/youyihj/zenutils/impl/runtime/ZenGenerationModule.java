@@ -34,25 +34,56 @@ import static stanhebben.zenscript.util.ZenTypeUtil.internal;
  * @author youyihj
  */
 public class ZenGenerationModule {
+    public static final String RELOAD_PREFIX = "__ZU_RELOAD__";
+
     private final ClassLoader parentClassLoader;
+
+    /**
+     * un-reloadable scripts (P),
+     * classes would not be collected, all scripts can access its members
+     */
     private final Context permanentCtx;
+
+    /**
+     * scripts in bootstrap phase (P + G0),
+     * classes would not be collected, but only scripts in bootstrap phase can access its members
+     */
+    private final Context bootstrapCtx;
+
+    /**
+     * reloadable scripts when reloading scripts (G1-GX),
+     * classes would be collected after reloading again, only scripts in the same context can access its members
+     */
     private Context generationCtx;
+
+    /**
+     * standalone syntax checking environment,
+     * which would be discarded when complete syntax command
+     */
     private Context syntaxCtx;
+
+    /**
+     * Class names in G0
+     */
+    private final Set<String> bootstrapGenerationClasses = new HashSet<>();
 
     public ZenGenerationModule(ClassLoader parentClassLoader, ZenUtilsGlobalEnvironment rootEnv) {
         this.parentClassLoader = parentClassLoader;
-        this.permanentCtx = new Context(new MyClassLoader(parentClassLoader), rootEnv);
-        nextGeneration();
+
+        MyClassLoader boostrapClassLoader = new MyClassLoader(parentClassLoader);
+        this.permanentCtx = new Context(boostrapClassLoader, new ZenUtilsGlobalEnvironment(rootEnv, ""));
+        this.bootstrapCtx = new Context(boostrapClassLoader, new ZenUtilsGlobalEnvironment(rootEnv, ""));
     }
 
     public void nextPermanent(String loaderName) {
-        ZenUtilsGlobalEnvironment previous = permanentCtx.getEnvironment();
-        permanentCtx.setEnvironment(new ZenUtilsGlobalEnvironment(previous, loaderName, previous.getScriptReference()));
-        generationCtx.getEnvironment().setParent(permanentCtx.getEnvironment());
+        extendEnvironment(permanentCtx, loaderName);
+        extendEnvironment(bootstrapCtx, loaderName);
     }
 
     public void nextGeneration() {
-        generationCtx = new Context(new MyClassLoader(permanentCtx.getClassLoader()), new ZenUtilsGlobalEnvironment(permanentCtx.getEnvironment(), ReloadablePreprocessor.NAME));
+        // actually, bootstrapCtx.getClassLoader() == permanentCtx.getClassLoader()
+        // clarify that the G1-GX stage can access P and G0 at runtime, but can only access P at compile time
+        generationCtx = new Context(new MyClassLoader(bootstrapCtx.getClassLoader()), new ZenUtilsGlobalEnvironment(permanentCtx.getEnvironment(), ReloadablePreprocessor.NAME));
     }
 
     public void nextSyntax(String loaderName) {
@@ -68,23 +99,26 @@ public class ZenGenerationModule {
         syntaxCtx = null;
     }
 
-    public Map<String, byte[]> getPermanentClasses() {
+    public Map<String, byte[]> getBootstrapClasses() {
         return permanentCtx.getClassLoader().classBytes;
     }
 
     public void setClassNamePrefix(String prefix, boolean isPermanent, boolean isSyntax) {
-        if (isSyntax) {
-            syntaxCtx.getEnvironment().getClassNameGenerator().setPrefix(prefix);
-        } else {
-            generationCtx.getEnvironment().getClassNameGenerator().setPrefix(prefix);
-            if (isPermanent) {
-                permanentCtx.getEnvironment().getClassNameGenerator().setPrefix(prefix);
-            }
+        Context context = getContext(isPermanent, isSyntax);
+        if (context == generationCtx) {
+            prefix = RELOAD_PREFIX + prefix;
         }
+        context.getEnvironment().getClassNameGenerator().setPrefix(prefix);
     }
 
     public Context getContext(boolean isPermanent, boolean isSyntax) {
-        return isSyntax ? syntaxCtx : isPermanent ? permanentCtx : generationCtx;
+        if (isSyntax) {
+            return syntaxCtx;
+        }
+        if (generationCtx == null) {
+            return bootstrapCtx;
+        }
+        return isPermanent ? permanentCtx : generationCtx;
     }
 
     // modified from zs ZenModule
@@ -117,11 +151,17 @@ public class ZenGenerationModule {
             clinit.start();
 
             for (Map.Entry<String, ParsedGlobalValue> entry : script.getGlobals().entrySet()) {
+                String name = entry.getKey();
                 ParsedGlobalValue value = entry.getValue();
-                if (value.isGlobal())
-                    context.getEnvironment().putValue(entry.getKey(), new SymbolGlobalValue(value, clinitEnvironment), value.getPosition());
-                else
-                    environmentScript.putValue(entry.getKey(), new SymbolGlobalValue(value, clinitEnvironment), value.getPosition());
+                SymbolGlobalValue symbolGlobalValue = new SymbolGlobalValue(value, clinitEnvironment);
+                if (value.isGlobal()) {
+                    context.getEnvironment().putValue(name, symbolGlobalValue, value.getPosition());
+                    if (context == bootstrapCtx && isPermanent) {
+                        permanentCtx.getEnvironment().putValue(name, symbolGlobalValue, value.getPosition());
+                    }
+                } else {
+                    environmentScript.putValue(name, symbolGlobalValue, value.getPosition());
+                }
             }
 
             clinit.ret();
@@ -135,8 +175,13 @@ public class ZenGenerationModule {
 
             String[] splitName = fileName.replaceAll("\\.zip", "").split(String.format("\\.|\\%s", File.separator));
             PartialScriptReference reference = context.getEnvironment().getScriptReference();
-            if (splitName.length != 0)
-                reference.addScriptOrDirectory(environmentScript, Arrays.copyOfRange(splitName, 0, splitName.length - 1));
+            if (splitName.length != 0) {
+                String[] path = Arrays.copyOfRange(splitName, 0, splitName.length - 1);
+                reference.addScriptOrDirectory(environmentScript, path);
+                if (context == bootstrapCtx && isPermanent) {
+                    permanentCtx.getEnvironment().getScriptReference().addScriptOrDirectory(environmentScript, path);
+                }
+            }
         }
 
         for (Map.Entry<String, ParsedFunction> function : script.getFunctions().entrySet()) {
@@ -230,7 +275,7 @@ public class ZenGenerationModule {
             }
         }
 
-        submitCompiledClasses(context);
+        submitCompiledClasses(context, isPermanent);
         MyClassLoader zenMainClassLoader = new MyClassLoader(context.getClassLoader());
         zenMainClassLoader.submit("__ZenMain__", clsMain.toByteArray());
         try {
@@ -240,37 +285,65 @@ public class ZenGenerationModule {
         }
     }
 
-    private void submitCompiledClasses(Context context) {
+    public boolean isPermanentClass(Class<?> clazz) {
+        if (clazz.getClassLoader() != bootstrapCtx.getClassLoader()) {
+            return false;
+        }
+        return !bootstrapGenerationClasses.contains(clazz.getName());
+    }
+
+    private void extendEnvironment(Context context, String loaderName) {
+        ZenUtilsGlobalEnvironment prev = context.getEnvironment();
+        context.setEnvironment(new ZenUtilsGlobalEnvironment(prev, loaderName, prev.getScriptReference()));
+    }
+
+    private void submitCompiledClasses(Context context, boolean isPermanent) {
         ZenUtilsGlobalEnvironment environment = context.getEnvironment();
+
         Map<String, byte[]> pending = environment.pendingClasses();
 
-        if (context == generationCtx) {
-            Map<String, byte[]> permanentClasses = new HashMap<>();
-            Map<String, byte[]> generationClasses = new HashMap<>();
-
-            // Classify before modifying any environment.
-            pending.forEach((name, bytecode) -> {
-                if (canPromoteInterface(bytecode, pending, new HashSet<>())) {
-                    permanentClasses.put(name, bytecode);
-                } else {
-                    generationClasses.put(name, bytecode);
-                }
-            });
-
-            // Register promoted interfaces in the permanent environment.
-            ZenUtilsGlobalEnvironment permanentEnvironment = permanentCtx.getEnvironment();
-            permanentClasses.forEach((name, bytecode) -> {
-                permanentEnvironment.registerSharedClass(name, bytecode);
-                environment.removeLocalClass(name);
-            });
-
-            // Submit shared interfaces before generation classes.
-            permanentCtx.getClassLoader().submit(permanentClasses);
-            generationCtx.getClassLoader().submit(generationClasses);
-        } else {
+        if (context == syntaxCtx) {
             context.getClassLoader().submit(pending);
+            environment.clearPendingClasses();
+            return;
         }
-        context.getEnvironment().clearPendingClasses();
+
+        Map<String, byte[]> permanentClasses = new HashMap<>();
+        Map<String, byte[]> privateClasses = new HashMap<>();
+
+        pending.forEach((name, bytecode) -> {
+            boolean shouldPromote;
+
+            if (getGeneratedInterfaceDescriptor(bytecode) != null) {
+                shouldPromote = canPromoteInterface(bytecode, pending, context, isPermanent, new HashSet<>());
+            } else {
+                shouldPromote = isPermanent;
+            }
+
+            if (shouldPromote) {
+                permanentClasses.put(name, bytecode);
+            } else {
+                privateClasses.put(name, bytecode);
+            }
+        });
+
+        ZenUtilsGlobalEnvironment permanentEnv = permanentCtx.getEnvironment();
+
+        permanentClasses.forEach((name, bytecode) -> {
+            permanentEnv.registerSharedClass(name, bytecode);
+            if (context == generationCtx) {
+                environment.removeLocalClass(name);
+            }
+        });
+
+        permanentCtx.getClassLoader().submit(permanentClasses);
+        context.getClassLoader().submit(privateClasses);
+
+        if (context == bootstrapCtx && !isPermanent) {
+            pending.keySet().forEach(name -> bootstrapGenerationClasses.add(name.replace('/', '.')));
+        }
+
+        environment.clearPendingClasses();
     }
 
     private static String getGeneratedInterfaceDescriptor(byte[] bytecode) {
@@ -300,22 +373,22 @@ public class ZenGenerationModule {
         return result[0];
     }
 
-    private boolean canPromoteInterface(byte[] bytecode, Map<String, byte[]> pending, Set<String> visiting) {
+    private boolean canPromoteInterface(byte[] bytecode, Map<String, byte[]> pending, Context context, boolean isPermanent, Set<String> visiting) {
         String descriptor = getGeneratedInterfaceDescriptor(bytecode);
         if (descriptor == null) {
             return false;
         }
         for (Type type : Type.getArgumentTypes(descriptor)) {
-            if (!isPermanentType(type, pending, visiting)) {
+            if (!isPermanentType(type, pending, context, isPermanent, visiting)) {
                 return false;
             }
         }
-        return isPermanentType(Type.getReturnType(descriptor), pending, visiting);
+        return isPermanentType(Type.getReturnType(descriptor), pending, context, isPermanent, visiting);
     }
 
-    private boolean isPermanentType(Type type, Map<String, byte[]> pending, Set<String> visiting) {
+    private boolean isPermanentType(Type type, Map<String, byte[]> pending, Context context, boolean isPermanent, Set<String> visiting) {
         if (type.getSort() == Type.ARRAY) {
-            return isPermanentType(type.getElementType(), pending, visiting);
+            return isPermanentType(type.getElementType(), pending, context, isPermanent, visiting);
         }
         if (type.getSort() != Type.OBJECT) {
             return true;
@@ -324,11 +397,8 @@ public class ZenGenerationModule {
         String name = type.getInternalName();
         String binaryName = name.replace('/', '.');
 
-        ZenUtilsGlobalEnvironment permanentEnv = permanentCtx.getEnvironment();
-        ZenUtilsGlobalEnvironment generationEnv = generationCtx.getEnvironment();
-
         // Already owned by the permanent context
-        if (permanentEnv.containsClass(name) || permanentEnv.containsClass(binaryName)) {
+        if (permanentCtx.getEnvironment().containsClass(name) || permanentCtx.getEnvironment().containsClass(binaryName)) {
             return true;
         }
 
@@ -336,19 +406,30 @@ public class ZenGenerationModule {
         byte[] bytes = lookupClass(pending, name);
 
         if (bytes != null) {
+            // Ordinary classes inherit the script's ownership.
+            if (getGeneratedInterfaceDescriptor(bytes) == null) {
+                return isPermanent;
+            }
+
             // Prevent recursive dependency cycles
             if (!visiting.add(name)) {
                 return false;
             }
             try {
-                return canPromoteInterface(bytes, pending, visiting);
+                return canPromoteInterface(bytes, pending, context, isPermanent, visiting);
             } finally {
                 visiting.remove(name);
             }
         }
 
-        // Already owned by the current generation
-        if (generationEnv.getLocalClass(name) != null || generationEnv.getLocalClass(binaryName) != null) {
+        // Previously generated non-permanent class.
+        bytes = context.getEnvironment().getClass(name);
+
+        if (bytes == null || bytes.length == 0) {
+            bytes = context.getEnvironment().getClass(binaryName);
+        }
+
+        if (bytes != null && bytes.length != 0) {
             return false;
         }
 

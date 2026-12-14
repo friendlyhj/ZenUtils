@@ -215,6 +215,10 @@ public class ZenUtilsTweaker implements ITweaker {
             String filename = scriptFile.getEffectiveName();
             String className = extractClassName(filename);
 
+            if (InternalUtils.getScriptStatus() == ScriptStatus.RELOAD && !isPermanent) {
+                className = ZenGenerationModule.RELOAD_PREFIX + className;
+            }
+
             // start reading of the scripts
             ZenTokener parser = null;
             try (Reader reader = new InputStreamReader(new BufferedInputStream(scriptFile.open()), StandardCharsets.UTF_8)) {
