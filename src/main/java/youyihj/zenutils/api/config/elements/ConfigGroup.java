@@ -204,7 +204,7 @@ public class ConfigGroup extends ConfigElement {
     }
 
     protected void register0() {
-        ClassWriter classWriter = new ClassWriter(0);
+        ClassWriter classWriter = new ClassWriter(ClassWriter.COMPUTE_FRAMES | ClassWriter.COMPUTE_MAXS);
         FieldVisitor fieldVisitor = null;
         MethodVisitor methodVisitor;
         AnnotationVisitor annotationVisitor0;
@@ -321,6 +321,7 @@ public class ConfigGroup extends ConfigElement {
             }
         }
         methodVisitor.visitInsn(Opcodes.RETURN);
+        methodVisitor.visitMaxs(0, 0);
         methodVisitor.visitEnd();
 
         methodVisitor = classWriter.visitMethod(isInstance ? Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC : Opcodes.ACC_PUBLIC,
@@ -331,6 +332,7 @@ public class ConfigGroup extends ConfigElement {
             methodVisitor.visitMethodInsn(Opcodes.INVOKESPECIAL, "java/lang/Object", "<init>", "()V", false);
         }
         methodVisitor.visitInsn(Opcodes.RETURN);
+        methodVisitor.visitMaxs(0, 0);
         methodVisitor.visitEnd();
 
         ClassProvider.classes.put(className.replace('/', '.'), classWriter.toByteArray());
